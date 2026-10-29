@@ -1,260 +1,95 @@
 # Novvan POS
 
-Aplicación Android nativa para terminales PAX, desarrollada en Kotlin con Jetpack Compose.
+Aplicación Android nativa para PAX A920 Pro con Android 10 o superior, desarrollada en Kotlin y Jetpack Compose. Integra los servicios REST de POS y el lector e impresora NeptuneLite.
 
-El proyecto reemplazará progresivamente la aplicación de referencia construida en .NET MAUI. Está orientado al PAX A920 Pro con Android 10 y se integrará directamente con el SDK del fabricante para operar el lector de tarjetas y la impresora.
+## Funcionalidades
 
-## Estado actual
+- Acceso numérico, apertura y recuperación de servicio con el serial real del terminal.
+- Consulta de tarjeta, saldo y límites; Recarga y Venta con importe y confirmación del operador.
+- Detección de retiro o cambio de tarjeta, con limpieza de datos e importe antes de una nueva consulta.
+- Impresión y reimpresión de tiquets de operaciones confirmadas y cierres de servicio.
+- Herramientas con estadísticas de lectura, servicio actual, historial y declaraciones.
+- Resumen previo, confirmación y resultado del cierre de servicio.
+- Recuperación dentro de la operación confirmada; una nueva lectura conserva automáticamente la operación anterior como trunca.
 
-El repositorio contiene el proyecto Android base generado con **Empty Activity** y Jetpack Compose. Todavía no incluye integraciones con el SDK PAX ni con los servicios REST.
+El alcance incluye MIFARE Classic con UID de cuatro bytes. No incluye QR, EMV ni procesamiento de tarjetas bancarias.
 
-Configuración inicial:
+## Requisitos
 
-| Propiedad | Valor |
-| --- | --- |
-| Nombre | Novvan POS |
-| Application ID | `com.novvan.pos` |
-| Lenguaje | Kotlin |
-| Interfaz | Jetpack Compose y Material 3 |
-| SDK mínimo | API 29 · Android 10 |
-| SDK de compilación | API 37 |
-| SDK objetivo | API 37 |
-| Configuración Gradle | Kotlin DSL |
+- Android Studio con su JDK y Android SDK Platform 37.
+- Android SDK Platform-Tools para instalar por ADB.
+- SDK autorizado NeptuneLite 4.27.00 para compilar la variante `pax`.
+- Terminal PAX autorizado para la aplicación y acceso al WS del ambiente correspondiente.
 
-## Alcance de la primera versión
+## Configuración local
 
-- Inicio y cierre de sesión del operador.
-- Obtención automática del serial del terminal PAX.
-- Lectura de tarjetas mediante el lector del PAX.
-- Consulta de saldo y datos de tarjeta.
-- Venta y activación de tarjetas.
-- Recarga con escritura controlada de bloques.
-- Verificación y recuperación de transacciones interrumpidas.
-- Impresión y reimpresión de comprobantes.
-- Historial y declaración de servicio.
-- Comunicación con el nuevo servicio REST.
+Crear `local.properties` en la raíz. Sustituir los marcadores por la configuración del ambiente:
 
-Esta fase no incluye recargas mediante QR, EMV ni procesamiento de tarjetas bancarias. QR está previsto como una funcionalidad posterior.
+```properties
+sdk.dir=C:/Android/Sdk
+pax.sdk.dir=C:/SDK/NeptuneLiteApi_V4.27.00_20260519
+pos.base.url=https://pos.example.invalid/acstxppos/
+pos.site.code=<EMPLAZAMIENTO>
+pos.sale.support.price.cent=<PRECIO_SOPORTE_EN_CENTIMOS>
+```
 
-## Requisitos de desarrollo
+El emplazamiento es un número de tres dígitos. El precio del soporte debe coincidir con el WS. Usuario y contraseña se introducen en pantalla; no se guardan en el código ni en propiedades de compilación. El archivo local y los binarios propietarios están excluidos de Git.
 
-- Android Studio estable.
-- Android SDK Platform 29 instalado.
-- Android SDK Platform 37 instalado para compilar el proyecto actual.
-- Android SDK Build-Tools.
-- Android SDK Platform-Tools, que incluye ADB.
-- Terminal PAX A920 Pro habilitado para desarrollo y depuración USB.
-- SDK PAX/NeptuneLite suministrado por el fabricante o proveedor.
-- Acceso al ambiente de pruebas del servicio REST.
-- Tarjetas destinadas exclusivamente a pruebas.
+La dirección base debe apuntar a la raíz del servicio; las rutas `api/...` se agregan en el cliente. Si se configura HTTP, la excepción de tráfico sin cifrar se limita al host de ese ambiente.
 
-Android Studio incorpora el JDK y el soporte de Kotlin necesarios. No es necesario instalar Kotlin por separado.
+## Compilación y ejecución
 
-## Abrir el proyecto
+Hay dos variantes que comparten `com.novvan.pos`:
 
-1. Iniciar Android Studio.
-2. Seleccionar **Open**.
-3. Elegir la carpeta raíz `novvan-pos`.
-4. Esperar a que finalicen **Gradle Sync** e **Indexing**.
-5. Confirmar que Android Studio no muestre errores de sincronización.
+- `pax`: lector e impresora reales, siempre con el serial obtenido del hardware.
+- `standard`: permite revisar la interfaz sin SDK propietario; informa que las operaciones de tarjeta requieren un PAX.
 
-El archivo `local.properties` contiene la ruta local del Android SDK y no debe compartirse ni guardarse en Git.
-
-## Compilar desde Android Studio
-
-1. Abrir **Build > Make Project**.
-2. Esperar el mensaje `BUILD SUCCESSFUL`.
-3. No incorporar el SDK PAX ni otras integraciones mientras el proyecto base no compile correctamente.
-
-También puede compilarse desde PowerShell en la raíz del proyecto:
+Con el SDK propietario configurado, Android Studio selecciona `paxDebug` por defecto. Sin él, selecciona `standardDebug`.
 
 ```powershell
-.\gradlew.bat assembleDebug
+.\gradlew.bat assembleStandardDebug
+.\gradlew.bat assemblePaxDebug
+.\gradlew.bat assemblePaxRelease
 ```
 
-El APK de desarrollo se generará normalmente en:
-
-```text
-app/build/outputs/apk/debug/app-debug.apk
-```
-
-## Ejecutar en el PAX
-
-1. Habilitar la depuración USB en el PAX.
-2. Conectar el terminal a Windows mediante un cable USB de datos.
-3. Aceptar en el PAX la autorización de depuración si aparece.
-4. Seleccionar el PAX en la lista de dispositivos de Android Studio.
-5. Pulsar **Run**.
-
-Para verificar la conexión desde PowerShell:
+En Android Studio, sincronizar Gradle, elegir la variante y seleccionar el dispositivo antes de ejecutar. Para instalar una actualización en el PAX conservando los datos:
 
 ```powershell
 adb devices
+adb install -r app/build/outputs/apk/pax/debug/app-pax-debug.apk
 ```
 
-El terminal debe aparecer con estado `device`. Si aparece `unauthorized`, debe aceptarse la autorización mostrada en el PAX. Si no aparece, usar **Tools > Troubleshoot Device Connections** en Android Studio.
+La compilación `paxRelease` genera un APK sin firma si no se ha configurado la firma de distribución. Configurar el certificado autorizado antes de distribuirlo; el SDK y el firmware pueden exigir autorización del application ID y del certificado. Véase la [integración del PAX](docs/pax-validation.md).
 
-## Arquitectura prevista
+## Configuración de desarrollo
 
-La aplicación utilizará MVVM con flujo unidireccional para la interfaz y puertos/adaptadores para aislar el hardware y los servicios externos. Se mantendrá una estructura directa, evitando capas o módulos que no aporten una separación real.
+Para visualizar las pantallas en Android Studio, sincronizar Gradle, seleccionar una variante `debug` y abrir `app/src/debug/java/com/novvan/pos/preview/NovvanPreviews.kt`. Activar **Split** o **Design** y **Build & Refresh**. Los previews usan estados de ejemplo sin acceder al WS ni al hardware y quedan fuera de `release`. Los archivos de pruebas no contienen vistas `@Preview`.
 
-```text
-Interfaz Compose
-      ↓
-ViewModel y UiState
-      ↓
-Casos de uso / motor de transacciones
-      ↓
-Puertos del dominio
- ├── CardReader
- ├── TransactionServer
- └── TicketPrinter
-      ↓
-Adaptadores
- ├── PAX / NeptuneLite
- ├── REST
- └── Impresora PAX
+Para revisar el acceso desde un emulador, `pos.debug.serial=<SERIAL_DE_PRUEBA>` solo se utiliza en `standardDebug`. La variante PAX siempre consulta el serial real.
+
+La demo de Venta con saldo previo se activa con `pos.demo.sale.allow.balance=true` o `-PposDemoSaleAllowBalance=true`. Solo relaja la validación local de saldo cero en `debug`; envía el saldo real y mantiene las validaciones del WS. Está desactivada por defecto y `release` la fuerza a `false`.
+
+## Estructura y continuidad
+
+`app` es el único módulo. `feature` contiene las pantallas y sus ViewModels; `core` contiene REST, sesión, transacciones, impresión y hardware. Las factories de `standard` y `pax` seleccionan el adaptador al compilar.
+
+La sesión y los registros de transacción e impresión se almacenan cifrados con Android Keystore, fuera de las copias de respaldo. El token queda vinculado al servidor, servicio y serial. El journal conserva la intención antes del POST financiero y de cada escritura; las operaciones inciertas no se reenvían automáticamente.
+
+Una nueva lectura archiva automáticamente la evidencia de la operación anterior sin confirmar antes de liberar el registro activo. Los comandos válidos de cierre o nueva apertura también conservan una operación pendiente antes de cambiar de sesión. Un fallo al guardar esa evidencia detiene el cambio. El cierre solo se confirma con la respuesta aceptada de `POSLogoff`.
+
+Las pruebas automáticas se mantienen en `src/test` y `src/androidTest`, separadas del código de la aplicación y fuera del APK de distribución. Cubren los contratos, persistencia, operaciones, impresión y navegación con datos aislados.
+
+## Verificación
+
+```powershell
+.\gradlew.bat testStandardDebugUnitTest lintStandardDebug
+.\gradlew.bat assemblePaxDebugAndroidTest lintPaxDebug
 ```
 
-Estructura propuesta dentro del paquete `com.novvan.pos`:
+Las pruebas instrumentadas de interfaz deben ejecutarse en un dispositivo o emulador dedicado, con los colaboradores simulados de sus clases. La aceptación de lector, tarjeta e impresión se realiza por separado en el PAX; compilar las pruebas no ejecuta operaciones físicas.
 
-```text
-core/
-├── common/
-├── model/
-├── network/
-├── pax/
-├── printing/
-└── storage/
+## Documentación
 
-feature/
-├── login/
-├── home/
-├── cardreading/
-├── balance/
-├── reload/
-├── sale/
-├── history/
-└── serviceclosing/
-
-transaction/
-├── TransactionState
-├── TransactionCoordinator
-└── RecoveryManager
-```
-
-Se comenzará con un único módulo Gradle, `app`. Solo se crearán módulos adicionales cuando exista una necesidad técnica comprobada.
-
-## Reglas del flujo de tarjetas
-
-- Toda escritura debe pasar por un único `TransactionCoordinator`.
-- La interfaz nunca debe ejecutar comandos MIFARE directamente.
-- El lector PAX no debe conocer pantallas ni llamadas REST.
-- Una solicitud de venta o recarga no debe reintentarse automáticamente.
-- Ante una interrupción, primero debe consultarse o recuperarse la operación en el servidor.
-- Cada operación debe tener un identificador único e idempotente.
-- Las acciones de escritura, incremento y decremento deben registrarse antes y después de su ejecución.
-- Los registros no deben contener claves, tokens ni datos sensibles completos de la tarjeta.
-
-Estas reglas buscan impedir escrituras duplicadas, saldos inconsistentes y corrupción de tarjetas durante una recuperación.
-
-## Integración REST prevista
-
-La comunicación se implementará con:
-
-- Retrofit.
-- OkHttp.
-- Kotlin Serialization.
-- Corrutinas de Kotlin.
-
-Los contratos se separarán por responsabilidad:
-
-- `SessionApi`: login, recuperación de token, keep-alive y cierre.
-- `CardApi`: claves, información de tarjeta, venta, recarga y verificación.
-- `DeviceApi`: estado y ciclo de conexión del terminal.
-
-Las pantallas no llamarán directamente a Retrofit. El acceso seguirá el flujo:
-
-```text
-Screen → ViewModel → Repository → API
-```
-
-El transporte REST quedará detrás de una interfaz de dominio. Esto permitirá incorporar un adaptador SOAP para pruebas futuras sin mezclar SOAP y REST dentro de las pantallas o del motor de tarjetas.
-
-## SDK PAX
-
-El SDK del fabricante se mantiene fuera del repositorio hasta confirmar sus condiciones de distribución. No deben copiarse indiscriminadamente todas sus librerías.
-
-Cuando se inicie la integración:
-
-1. Identificar las librerías `.aar` o `.jar` estrictamente necesarias.
-2. Confirmar la versión de NeptuneLite instalada en el terminal.
-3. Verificar primero la lectura del serial.
-4. Probar la detección y lectura de una tarjeta de prueba.
-5. Ejecutar una escritura controlada en una tarjeta descartable.
-6. Probar la impresora y el avance de papel.
-7. Recién después integrar el flujo completo de transacciones.
-
-## Diseño
-
-El diseño de referencia se encuentra en Figma:
-
-[Novvan POS en Figma](https://www.figma.com/design/3AhkxwRS2ncFM9JzqS1m5R/Novvan-POS)
-
-Jetpack Compose debe implementar componentes reutilizables para:
-
-- Lectura y espera de tarjeta.
-- Ingreso de monto.
-- Resumen de venta o recarga.
-- Detalles de validación.
-- Confirmación e impresión de comprobantes.
-
-Las variantes de estado del prototipo no deben convertirse en pantallas duplicadas.
-
-## Referencias de migración
-
-- Proyecto anterior: `acsrecargasqrpvas`, desarrollado en .NET MAUI.
-- SDK del fabricante: carpeta externa `PAX_SDK`.
-- Contrato funcional: documentación REST de Recargas POS RET.
-
-El proyecto MAUI se conserva como referencia del comportamiento conocido, comandos de tarjeta y formato de impresión. No debe convertirse en una dependencia del proyecto Android.
-
-## Seguridad y archivos locales
-
-No deben guardarse en Git:
-
-- Usuarios y contraseñas.
-- Tokens de sesión.
-- Claves MIFARE.
-- Contenido completo de tarjetas.
-- `local.properties`.
-- Keystores y contraseñas de firma.
-- URLs privadas o credenciales de ambientes internos.
-- Librerías propietarias cuya redistribución no esté autorizada.
-
-Los valores por ambiente deberán configurarse fuera del código fuente o mediante propiedades locales excluidas de Git.
-
-## Orden de implementación
-
-1. Confirmar compilación y ejecución del proyecto vacío en el PAX.
-2. Crear la estructura base MVVM y navegación.
-3. Integrar NeptuneLite y obtener el serial del terminal.
-4. Validar lectura completa de tarjeta y trazabilidad técnica.
-5. Validar impresión.
-6. Implementar sesión y comunicación REST.
-7. Implementar consulta de tarjeta.
-8. Implementar recarga con recuperación segura.
-9. Implementar venta de tarjeta.
-10. Implementar historial, cierre e impresión final.
-11. Aplicar y verificar completamente el diseño de Figma.
-12. Ejecutar pruebas reales comparativas contra el comportamiento conocido del proyecto MAUI.
-
-## Próximo hito
-
-El primer hito se considera cumplido cuando la aplicación base:
-
-- Compila sin errores.
-- Se instala mediante Android Studio.
-- Se abre correctamente en el PAX A920 Pro.
-- Puede consultarse mediante `adb logcat` sin cierres inesperados.
-
+- [Contrato e integración REST](docs/rest-integration.md).
+- [Flujo y textos de la interfaz](docs/ui-flow.md).
+- [Configuración y aceptación del PAX](docs/pax-validation.md).
