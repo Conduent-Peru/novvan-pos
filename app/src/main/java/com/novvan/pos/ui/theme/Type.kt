@@ -46,3 +46,9 @@ val Typography = Typography(
         fontSize = 16.sp, lineHeight = 24.sp, letterSpacing = 0.sp,
     ),
 )
+
+/** Escala semántica compartida: Venta y Recarga nunca definen su monto por separado. */
+object PosTypeScale {
+    val confirmationAmountSize = 32.sp
+    val confirmationAmountLineHeight = 40.sp
+}

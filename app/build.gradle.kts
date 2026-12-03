@@ -36,25 +36,30 @@ abstract class PreparePaxJniLibs : Sync() {
 
 abstract class GeneratePosNetworkConfig : DefaultTask() {
     @get:Input
-    abstract val baseUrl: Property<String>
+    abstract val baseUrls: ListProperty<String>
+
+    @get:Input
+    abstract val additionalHttpHosts: ListProperty<String>
 
     @get:OutputDirectory
     abstract val outputDirectory: DirectoryProperty
 
     @TaskAction
     fun generate() {
-        val uri = baseUrl.orNull?.takeIf { it.isNotBlank() }?.let { URI(it) }
-        val host = uri?.host
-        val configuredDomain = if (uri?.scheme.equals("http", ignoreCase = true) && !host.isNullOrBlank()) {
+        val endpointHttpHosts = baseUrls.get().filter(String::isNotBlank).mapNotNull { url ->
+            val uri = URI(url.trim())
+            uri.host.takeIf { uri.scheme.equals("http", ignoreCase = true) }
+        }
+        val configuredDomains = (endpointHttpHosts + additionalHttpHosts.get()).distinct().joinToString("\n") { host ->
             require(host.matches(Regex("[A-Za-z0-9.:-]+"))) { "Invalid POS hostname" }
             "<domain-config cleartextTrafficPermitted=\"true\"><domain includeSubdomains=\"false\">$host</domain></domain-config>"
-        } else ""
+        }
         val output = outputDirectory.file("xml/network_security_config.xml").get().asFile
         output.parentFile.mkdirs()
         output.writeText("""<?xml version="1.0" encoding="utf-8"?>
             <network-security-config>
                 <base-config cleartextTrafficPermitted="false" />
-                $configuredDomain
+                $configuredDomains
             </network-security-config>
         """.trimIndent())
     }
@@ -69,17 +74,19 @@ val paxSdkPath = providers.gradleProperty("paxSdkDir").orNull
 val paxSdkDirectory = paxSdkPath?.takeIf { it.isNotBlank() }?.let { rootProject.file(it) }
 val posBaseUrl = providers.gradleProperty("posBaseUrl").orNull
     ?: localProperties.getProperty("pos.base.url", "")
+val posTestingBaseUrl = providers.gradleProperty("posTestingBaseUrl").orNull
+    ?: localProperties.getProperty("pos.testing.base.url", "")
 val posSiteCode = localProperties.getProperty("pos.site.code", "").toIntOrNull() ?: 0
 val posDebugSerial = localProperties.getProperty("pos.debug.serial", "")
-val posDemoSaleAllowBalance = (providers.gradleProperty("posDemoSaleAllowBalance").orNull
-    ?: localProperties.getProperty("pos.demo.sale.allow.balance", "false")).toBooleanStrict()
+val maintenanceKeyVerifier = localProperties.getProperty("pos.maintenance.master.verifier", "")
 val posSaleSupportPriceCent = (providers.gradleProperty("posSaleSupportPriceCent").orNull
     ?: localProperties.getProperty("pos.sale.support.price.cent", "")).toIntOrNull()
     ?.takeIf { it >= 0 } ?: -1
 fun buildConfigString(value: String) = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"")
     .replace("\n", "\\n").replace("\r", "\\r") + "\""
 val generatePosNetworkConfig = tasks.register<GeneratePosNetworkConfig>("generatePosNetworkConfig") {
-    baseUrl.set(posBaseUrl)
+    baseUrls.set(listOf(posBaseUrl, posTestingBaseUrl))
+    additionalHttpHosts.set(localProperties.getProperty("pos.http.hosts", "").split(',').map(String::trim).filter(String::isNotEmpty))
     outputDirectory.set(layout.buildDirectory.dir("generated/posNetworkConfig"))
 }
 val validatePaxSdk = tasks.register<ValidatePaxSdk>("validatePaxSdk") {
@@ -113,11 +120,13 @@ android {
         applicationId = "com.novvan.pos"
         minSdk = 29
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.0.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "POS_BASE_URL", buildConfigString(posBaseUrl))
+        buildConfigField("String", "POS_TESTING_BASE_URL", buildConfigString(posTestingBaseUrl))
+        buildConfigField("String", "POS_MAINTENANCE_KEY_VERIFIER", buildConfigString(maintenanceKeyVerifier))
         buildConfigField("int", "POS_SITE_CODE", posSiteCode.toString())
         buildConfigField("int", "POS_SALE_SUPPORT_PRICE_CENT", posSaleSupportPriceCent.toString())
     }
@@ -125,15 +134,11 @@ android {
     buildTypes {
         debug {
             buildConfigField("String", "POS_DEBUG_SERIAL", buildConfigString(posDebugSerial))
-            buildConfigField("boolean", "POS_DEMO_SALE_ALLOW_BALANCE", posDemoSaleAllowBalance.toString())
         }
         release {
             buildConfigField("String", "POS_DEBUG_SERIAL", "\"\"")
-            buildConfigField("boolean", "POS_DEMO_SALE_ALLOW_BALANCE", "false")
-            optimization {
-                enable = true
-                packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
-            }
+            // PAX Android 10 rejects Kotlin classes relocated by partial R8 optimization.
+            isMinifyEnabled = false
         }
     }
     flavorDimensions += "terminal"
@@ -207,6 +212,4 @@ dependencies {
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.junit)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
-    debugImplementation(libs.androidx.compose.ui.tooling)
-    debugImplementation(libs.androidx.compose.ui.tooling.preview)
 }

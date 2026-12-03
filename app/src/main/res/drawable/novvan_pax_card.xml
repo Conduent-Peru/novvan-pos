@@ -1,0 +1,232 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="880dp"
+    android:height="880dp"
+    android:viewportWidth="880"
+    android:viewportHeight="880">
+    <group
+        android:name="figma_113_618"
+        android:translateX="243.9802992"
+        android:translateY="103.9831408"
+        android:scaleX="1.0001046"
+        android:scaleY="1.000210184">
+        <path
+            android:pathData="M356.781 1H19.9062C9.46462 1 1 9.46462 1 19.9062V226.156C1 236.598 9.46462 245.062 19.9062 245.062H356.781C367.223 245.062 375.688 236.598 375.688 226.156V19.9062C375.688 9.46462 367.223 1 356.781 1Z"
+            android:fillColor="#FFFDF8"
+            android:strokeColor="#BCCBD1"
+            android:strokeWidth="2" />
+    </group>
+    <group
+        android:name="figma_113_619"
+        android:translateX="244.992"
+        android:translateY="104.984"
+        android:scaleX="0.999987962"
+        android:scaleY="0.999973147">
+        <path
+            android:pathData="M18.9062 0H249.219L0 223.438V18.9062C0 8.59375 8.59375 0 18.9062 0Z"
+            android:fillColor="#F4B524" />
+    </group>
+    <group
+        android:name="figma_113_620"
+        android:translateX="244.992"
+        android:translateY="104.984"
+        android:scaleX="0.999987962"
+        android:scaleY="0.999973147">
+        <path
+            android:pathData="M0 142.656L158.125 0H249.219L0 223.438V142.656Z"
+            android:fillColor="#F28E2B" />
+    </group>
+    <group
+        android:name="figma_113_621"
+        android:translateX="244.992"
+        android:translateY="104.984"
+        android:scaleX="1.00012973"
+        android:scaleY="1.000107744">
+        <path
+            android:pathData="M0 192.5L216.562 0H254.375L0 232.031V192.5Z"
+            android:fillColor="#FFD45B" />
+    </group>
+    <group
+        android:name="figma_113_622"
+        android:translateX="489.104"
+        android:translateY="161.744"
+        android:scaleX="0.999747368"
+        android:scaleY="0.999747368">
+        <path
+            android:pathData="M32.6562 65.3125C50.6918 65.3125 65.3125 50.6918 65.3125 32.6562C65.3125 14.6207 50.6918 0 32.6562 0C14.6207 0 0 14.6207 0 32.6562C0 50.6918 14.6207 65.3125 32.6562 65.3125Z"
+            android:fillColor="#174677" />
+    </group>
+    <group
+        android:name="figma_113_623"
+        android:translateX="498.5709168"
+        android:translateY="178.1631104"
+        android:scaleX="1.000494395"
+        android:scaleY="0.999949713">
+        <path
+            android:pathData="M2.50065 31.7188L11.0944 2.50007L23.1257 21.4063L35.1569 2.50007L43.7507 31.7188"
+            android:fillColor="#00000000"
+            android:strokeColor="#FFFDF8"
+            android:strokeWidth="5"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+    </group>
+    <group
+        android:name="figma_113_624"
+        android:translateX="563.1972544"
+        android:translateY="179.165932"
+        android:scaleX="0.999405927"
+        android:scaleY="0.99842758">
+        <path
+            android:pathData="M1.5 1.5H35.875M1.5 16.9688H44.4688M1.5 32.4375H30.7188"
+            android:fillColor="#00000000"
+            android:strokeColor="#647FA1"
+            android:strokeWidth="3"
+            android:strokeLineCap="round" />
+    </group>
+    <group
+        android:name="figma_113_625"
+        android:translateX="271.568"
+        android:translateY="242.352"
+        android:scaleX="0.999967347"
+        android:scaleY="0.999932038">
+        <path
+            android:pathData="M287.031 0H49.8438C22.3158 0 0 22.3158 0 49.8438V553.438C0 580.965 22.3158 603.281 49.8438 603.281H287.031C314.559 603.281 336.875 580.965 336.875 553.438V49.8438C336.875 22.3158 314.559 0 287.031 0Z"
+            android:fillColor="#AAB8C1" />
+    </group>
+    <group
+        android:name="figma_113_626"
+        android:translateX="280.192"
+        android:translateY="249.216"
+        android:scaleX="0.99977478"
+        android:scaleY="1.000047634">
+        <path
+            android:pathData="M275 0H44.6875C20.0073 0 0 20.0073 0 44.6875V543.125C0 567.805 20.0073 587.812 44.6875 587.812H275C299.68 587.812 319.688 567.805 319.688 543.125V44.6875C319.688 20.0073 299.68 0 275 0Z"
+            android:fillColor="#F4F6F6" />
+    </group>
+    <group
+        android:name="figma_113_627"
+        android:translateX="290.488"
+        android:translateY="259.512"
+        android:scaleX="0.999872936"
+        android:scaleY="1.000105785">
+        <path
+            android:pathData="M261.25 0H37.8125C16.9292 0 0 16.9292 0 37.8125V529.375C0 550.258 16.9292 567.188 37.8125 567.188H261.25C282.133 567.188 299.062 550.258 299.062 529.375V37.8125C299.062 16.9292 282.133 0 261.25 0Z"
+            android:fillColor="#FFFFFF" />
+    </group>
+    <group
+        android:name="figma_113_628"
+        android:translateX="324.072496"
+        android:translateY="246.716"
+        android:scaleX="0.999913781"
+        android:scaleY="1">
+        <path
+            android:pathData="M2.5 2.5H229.375"
+            android:fillColor="#00000000"
+            android:strokeColor="#7D929D"
+            android:strokeWidth="5"
+            android:strokeLineCap="round" />
+    </group>
+    <group
+        android:name="figma_113_629"
+        android:translateX="276.9455744"
+        android:translateY="314.7918312"
+        android:scaleX="0.999950483"
+        android:scaleY="0.999783738">
+        <path
+            android:pathData="M1.5 1.5V450.094M324.625 1.5V450.094"
+            android:fillColor="#00000000"
+            android:strokeColor="#778D99"
+            android:strokeWidth="3"
+            android:strokeLineCap="round" />
+    </group>
+    <group
+        android:name="figma_113_630"
+        android:translateX="273.515"
+        android:translateY="476.3393008"
+        android:scaleX="0.99990991"
+        android:scaleY="0.999501736">
+        <path
+            android:pathData="M1.5 1.5H10.0938M1.5 42.75H10.0938M1.5 84H10.0938M322.906 1.5H331.5M322.906 42.75H331.5"
+            android:fillColor="#00000000"
+            android:strokeColor="#667C86"
+            android:strokeWidth="3"
+            android:strokeLineCap="round" />
+    </group>
+    <group
+        android:name="figma_113_631"
+        android:translateX="310.728"
+        android:translateY="324.544"
+        android:scaleX="0.999862509"
+        android:scaleY="0.999368104">
+        <path
+            android:pathData="M32.6388 34.7708C43.5345 28.9775 49.4771 18.8455 45.912 12.1405C42.3468 5.43548 30.624 4.69641 19.7284 10.4897C8.8327 16.2831 2.89012 26.415 6.45524 33.12C10.0204 39.8251 21.7432 40.5641 32.6388 34.7708Z"
+            android:fillColor="#667985" />
+        <path
+            android:pathData="M29.4112 28.7005C36.1162 25.1354 40.1067 19.5275 38.3241 16.175C36.5416 12.8225 29.661 12.9949 22.956 16.56C16.2509 20.1251 12.2605 25.733 14.0431 29.0855C15.8256 32.438 22.7062 32.2657 29.4112 28.7005Z"
+            android:fillColor="#FFFFFF" />
+        <path
+            android:pathData="M14.1523 32.9428L41.6523 10.599Z"
+            android:fillColor="#667985" />
+        <path
+            android:pathData="M14.1523 32.9428L41.6523 10.599"
+            android:fillColor="#00000000"
+            android:strokeColor="#667985"
+            android:strokeWidth="3"
+            android:strokeLineCap="round" />
+    </group>
+    <group
+        android:name="figma_113_637"
+        android:translateX="311.08"
+        android:translateY="385"
+        android:scaleX="1.000108606"
+        android:scaleY="1.000034662">
+        <path
+            android:pathData="M252.656 0H5.15625C2.30853 0 0 2.30853 0 5.15625V398.75C0 401.598 2.30853 403.906 5.15625 403.906H252.656C255.504 403.906 257.812 401.598 257.812 398.75V5.15625C257.812 2.30853 255.504 0 252.656 0Z"
+            android:fillColor="#0B263A" />
+    </group>
+    <group
+        android:name="figma_113_638"
+        android:translateX="311.08"
+        android:translateY="385"
+        android:scaleX="1.000369231"
+        android:scaleY="1.000165517">
+        <path
+            android:pathData="M0 0H89.375L0 99.6875V0Z"
+            android:fillColor="#123A52" />
+    </group>
+    <group
+        android:name="figma_113_639"
+        android:translateX="481.272"
+        android:translateY="689.216"
+        android:scaleX="0.999906453"
+        android:scaleY="1.000165517">
+        <path
+            android:pathData="M0 99.6875L87.6562 0V68.75L60.1562 99.6875H0Z"
+            android:fillColor="#123A52" />
+    </group>
+    <group
+        android:name="figma_113_640"
+        android:translateX="310.074424"
+        android:translateY="383.9902"
+        android:scaleX="1.000150694"
+        android:scaleY="1.000082778">
+        <path
+            android:pathData="M6.15625 1H253.656C256.504 1 258.812 3.30853 258.812 6.15625V399.75C258.812 402.598 256.504 404.906 253.656 404.906H6.15625C3.30853 404.906 1 402.598 1 399.75V6.15625C1 3.30853 3.30853 1 6.15625 1Z"
+            android:fillColor="#00000000"
+            android:strokeColor="#173647"
+            android:strokeWidth="2" />
+    </group>
+    <group
+        android:name="figma_113_641"
+        android:translateX="385.258632"
+        android:translateY="808.012"
+        android:scaleX="0.999276537"
+        android:scaleY="1">
+        <path
+            android:pathData="M1.5 1.5H108.062"
+            android:fillColor="#00000000"
+            android:strokeColor="#CCD7DB"
+            android:strokeWidth="3"
+            android:strokeLineCap="round" />
+    </group>
+</vector>
