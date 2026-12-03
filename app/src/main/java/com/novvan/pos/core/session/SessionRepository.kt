@@ -111,7 +111,7 @@ class SessionRepository(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            val transient = isConnectionFailure(error)
+            val transient = isConnectionFailure(error) || error is kotlinx.serialization.SerializationException
             publish(SessionStatus.BLOCKED, safeMessage(error, RECOVERY_NOTICE), transient)
             throw SessionException(state.value.notice ?: RECOVERY_NOTICE, transientConnection = transient)
         }
@@ -610,9 +610,12 @@ class SessionRepository(
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (error: Exception) {
             // Incluso si falla la consulta se conserva CLOSING y su token. Esta verificación
             // no repite POSLogoff, no reconecta el token ni habilita una apertura nueva.
+            if (isConnectionFailure(error) || error is kotlinx.serialization.SerializationException) {
+                publish(SessionStatus.CLOSING_UNCERTAIN, CLOSING_NOTICE, transientNotice = true)
+            }
         }
     }
 

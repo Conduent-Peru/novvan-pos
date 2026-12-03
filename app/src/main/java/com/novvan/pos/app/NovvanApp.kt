@@ -78,7 +78,13 @@ fun NovvanApp(
     val batteryPending = batterySeverity > 0 && !batteryAcknowledged
     val showConnection = connectionProblem && (!batteryPending || latestNotice == StatusNotice.CONNECTION || probingConnection)
     val showBattery = batteryPending && !showConnection
-    val recoveryInset = if (showConnection || showBattery) Modifier.padding(top = 48.dp) else Modifier
+    val accessScreen = !state.endpointConfigured || state.session.status in setOf(SessionStatus.SIGNED_OUT, SessionStatus.OPENING_UNCERTAIN)
+    val processingClose = state.closingService
+    val recoveringService = state.restoringSession || !state.session.isLocked && !accessScreen && !processingClose &&
+        state.session.status in setOf(SessionStatus.LOADING, SessionStatus.BLOCKED, SessionStatus.CLOSING_UNCERTAIN)
+    val showRecoveryNotice = recoveringService && !state.startupLoading && !showConnection && !showBattery &&
+        (state.session.visibleNotice != null || state.error != null)
+    val recoveryInset = if (showConnection || showBattery || showRecoveryNotice) Modifier.padding(top = 48.dp) else Modifier
 
     fun retryConnection() {
         if (probingConnection || session.state.value.busy || cards.state.value.busy) return
@@ -178,8 +184,6 @@ fun NovvanApp(
         onStopOrDispose { cards.cancel() }
     }
 
-    val accessScreen = !state.endpointConfigured || state.session.status in setOf(SessionStatus.SIGNED_OUT, SessionStatus.OPENING_UNCERTAIN)
-    val processingClose = state.closingService
     val loadingPresentation = AppLoading.presentation(state)
     val startupLogoProgress = rememberStartupLogoProgress()
     val homeSkeletonSession = homeSkeletonSession(state)
@@ -216,9 +220,10 @@ fun NovvanApp(
                     LoginScreen(state, session::login, startupProgress = { startupLogoProgress.value })
                 } else {
                     Column(Modifier.fillMaxSize()) {
-                        listOfNotNull(state.session.visibleNotice.takeUnless {
-                            processingClose || connectionProblem && state.session.status == SessionStatus.CLOSING_UNCERTAIN
-                        }, visibleError).distinct().forEach { message ->
+                        val notices = if (recoveringService) emptyList() else listOfNotNull(
+                            state.session.visibleNotice.takeUnless { processingClose }, visibleError,
+                        ).distinct()
+                        notices.forEach { message ->
                             ContextNotice(message, Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
                                 title = when {
                                     message == state.session.visibleNotice -> "Estado del servicio"
@@ -328,6 +333,10 @@ fun NovvanApp(
                 } else if (showBattery) {
                     SystemStatusBanner("Batería baja (${battery.levelPercent} %)", "OK",
                         onAction = { batteryAcknowledged = true }, modifier = Modifier.align(Alignment.TopCenter))
+                } else if (showRecoveryNotice) {
+                    SystemStatusBanner("Servicio por verificar", "Reintentar", onAction = session::recover,
+                        modifier = Modifier.align(Alignment.TopCenter), enabled = !state.busy,
+                        tag = "service-recovery-banner")
                 }
             }
           }

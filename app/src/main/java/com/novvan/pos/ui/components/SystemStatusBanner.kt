@@ -33,10 +33,11 @@ internal fun SystemStatusBanner(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     connection: Boolean = false,
+    tag: String = if (connection) "connection-banner" else "battery-banner",
 ) {
     Surface(
         modifier = modifier.widthIn(max = 412.dp).fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp)
-            .testTag(if (connection) "connection-banner" else "battery-banner"),
+            .testTag(tag),
         shape = RoundedCornerShape(12.dp),
         color = NovvanNavy,
         contentColor = Color.White,

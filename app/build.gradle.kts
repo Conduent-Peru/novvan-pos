@@ -120,8 +120,8 @@ android {
         applicationId = "com.novvan.pos"
         minSdk = 29
         targetSdk = 37
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "1.0.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "POS_BASE_URL", buildConfigString(posBaseUrl))

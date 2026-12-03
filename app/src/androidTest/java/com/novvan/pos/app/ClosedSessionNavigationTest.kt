@@ -85,14 +85,41 @@ class ClosedSessionNavigationTest {
         compose.onNodeWithText("Verificar servicio").assertIsDisplayed()
         compose.onNodeWithText("Revisa el servicio").assertDoesNotExist()
         compose.onNodeWithText("Verifica tu conexión").assertIsDisplayed()
+        compose.runOnIdle { api.onRecover = { throw kotlinx.serialization.SerializationException("Invalid recovery response") } }
         compose.onNodeWithText("Reintentar").performClick()
         compose.waitUntil(5_000) { session.state.value.connectionError && !session.state.value.busy }
         compose.onNodeWithText("Revisa el servicio").assertDoesNotExist()
+        compose.onNodeWithText("Verifica tu conexión").assertIsDisplayed()
         compose.runOnIdle { api.onRecover = success }
         compose.onNodeWithText("Reintentar").performClick()
         compose.waitUntil(5_000) { session.state.value.session.status == SessionStatus.ACTIVE && !session.state.value.busy }
         compose.onNodeWithText("Servicio abierto").assertIsDisplayed()
         compose.onNodeWithText("Verifica tu conexión").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(0, api.logoffCalls); assertEquals(0, api.loginCalls) }
+    }
+
+    @Test fun recoveryFailureShowsCompactRetryWithoutTheRedNotice() {
+        val hardware = gatedHardware(CompletableDeferred(TerminalInfo("PAX", "Synthetic", SERIAL, "test", true)))
+        val api = activeSessionApi()
+        val success = api.onRecover
+        api.onRecover = { error("Unexpected recovery error") }
+        val store = ClosedMemoryStore(SessionPhase.ACTIVE)
+        val repository = SessionRepository(api, UnusedDeviceApi(allowReconnect = true), store, SERVER)
+        val session = renderApp(repository, hardware)
+
+        compose.waitUntil(5_000) { session.state.value.session.status == SessionStatus.BLOCKED && !session.state.value.busy }
+        compose.onNodeWithText("Verificar servicio").assertIsDisplayed()
+        compose.onNodeWithText("Revisa el servicio").assertDoesNotExist()
+        compose.onNodeWithText("Estado del servicio").assertDoesNotExist()
+        compose.onNodeWithText("Servicio por verificar").assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(SessionPhase.ACTIVE, store.record?.phase)
+            api.onRecover = success
+        }
+        compose.onNodeWithText("Reintentar").performClick()
+        compose.waitUntil(5_000) { session.state.value.session.status == SessionStatus.ACTIVE && !session.state.value.busy }
+        compose.onNodeWithText("Servicio abierto").assertIsDisplayed()
+        compose.onNodeWithText("Servicio por verificar").assertDoesNotExist()
         compose.runOnIdle { assertEquals(0, api.logoffCalls); assertEquals(0, api.loginCalls) }
     }
 

@@ -1266,6 +1266,7 @@ class SessionRepositoryTest {
             fixture.api.onRecover = { if (network) throw IOException() else RecoverTokenResponse(-999) }
             fixture.repository.restore(SERIAL)
             assertEquals(SessionStatus.CLOSING_UNCERTAIN, fixture.repository.state.value.status)
+            assertEquals(network, fixture.repository.state.value.transientNotice)
             assertEquals(TOKEN, fixture.store.stored!!.token)
             assertTrue(fixture.invalidReceipts.isEmpty())
             assertTrue(fixture.api.ticketRequests.isEmpty())
