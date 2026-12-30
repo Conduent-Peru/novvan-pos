@@ -11,7 +11,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class PosEndpointSettingsTest {
-    @Test fun testingIsTheDefaultAndExplicitChoicesAndLegacyProductionArePreserved() {
+    @Test fun productionIsTheDefaultAndExplicitChoicesAndLegacyServicesArePreserved() {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         val directory = Files.createTempDirectory(target.cacheDir.toPath(), "endpoint-settings-").toFile()
         val context = object : ContextWrapper(target) {
@@ -24,11 +24,18 @@ class PosEndpointSettingsTest {
             val production = fresh.endpoint(PosEnvironment.PRODUCTION)
             val testing = fresh.endpoint(PosEnvironment.TESTING)
             assumeTrue(production != null && testing != null)
-            assertEquals(PosEnvironment.TESTING, fresh.currentEnvironment)
+            assertEquals(PosEnvironment.PRODUCTION, fresh.currentEnvironment)
             assertEquals(directory, fresh.storageDirectory(directory, checkNotNull(production)))
             assertNotEquals(directory, fresh.storageDirectory(directory, checkNotNull(testing)))
-            assertTrue(fresh.save(production))
-            assertEquals(PosEnvironment.PRODUCTION, PosEndpointSettings(context).currentEnvironment)
+            assertTrue(fresh.save(testing))
+            assertEquals(PosEnvironment.TESTING, PosEndpointSettings(context).currentEnvironment)
+
+            target.deleteSharedPreferences(directory.name)
+            val testingDirectory = fresh.storageDirectory(directory, testing)
+            assertTrue(testingDirectory.mkdirs())
+            assertTrue(testingDirectory.resolve("terminal-session-v1.enc").createNewFile())
+            val legacyTesting = PosEndpointSettings(context)
+            assertEquals(PosEnvironment.TESTING, legacyTesting.currentEnvironment)
 
             target.deleteSharedPreferences(directory.name)
             assertTrue(directory.resolve("terminal-session-v1.enc").createNewFile())

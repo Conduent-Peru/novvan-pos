@@ -21,7 +21,7 @@ El alcance incluye MIFARE Classic con UID de cuatro bytes. No incluye QR, EMV ni
 
 El inicio automático y la lectura del serial real ya forman parte de la aplicación; el acceso restringido depende del aprovisionamiento descrito en [configuración del terminal](docs/terminal-provisioning.md). El tiempo de inactividad usa `TIMEOUT_LOGIN` válido del WS, entre 5 y 60 minutos; sin ese valor, Mantenimiento dispone de 60 minutos y los demás perfiles de 30. Los parámetros se conservan junto con la sesión para su recuperación.
 
-La integración sigue el manual de fase 2 versión 2.0 y la revisión de `Recargas_POS_RET_Documento_Fase2` del 13/11/2026, además de los controladores entregados por Bruno. El WS valida la serie durante el login; aún no publica un endpoint para validarla antes de introducir credenciales. Login rechazado sin token, Login exitoso sin token utilizable y Recovery con `-704`, `-705`, `-710` o sin token local imprimen «SERVICIO INVÁLIDO» y vuelven al acceso tras conservar la evidencia pendiente. Los fallos de transporte conservan la apertura incierta o la sesión recuperable. Los mensajes priorizan la descripción recibida, después la configuración conservada y finalmente las instrucciones locales con la serie, sin inventar un contacto.
+La integración sigue el manual de fase 2 y los controladores del WS. La serie se valida durante `POSLogin`. `POSTokenRecovery` verifica un servicio cuando la app conserva el token local. Tras una desinstalación, el WS documentado carece de una consulta para recuperar la sesión por serie y credenciales. El acceso muestra los rechazos y los conflictos de servicio abierto en pantalla. La impresión se reserva para ventas, recargas, cierres y reimpresiones autorizadas. Los fallos de transporte conservan la apertura incierta o la sesión recuperable.
 
 La coordinación mantiene los límites de tarjeta recibidos de `GetCardInfo` y excluye cupos adicionales por usuario, equipo o consorcio en esta etapa. Los máximos opcionales `MAX_RELOAD_AMOUNT*` se conservan sólo como compatibilidad con configuraciones legacy; no son parámetros oficiales de fase 2 ni implementan un nuevo saldo operativo. El cierre de servicios continúa siendo responsabilidad de cada consorcio, sin vencimiento automático al final del día. El alcance y las limitaciones restantes se detallan en [fase 2 Android](docs/phase-2-android.md).
 
@@ -41,13 +41,12 @@ sdk.dir=C:/Android/Sdk
 pax.sdk.dir=C:/SDK/NeptuneLiteApi_V4.27.00_20260519
 pos.base.url=https://pos.example.invalid/acstxppos/
 pos.testing.base.url=https://testing.example.invalid/acstxppos/
-pos.site.code=<EMPLAZAMIENTO>
 pos.sale.support.price.cent=<PRECIO_SOPORTE_EN_CENTIMOS>
 ```
 
-El emplazamiento es un número de tres dígitos. El precio del soporte debe coincidir con el WS. Usuario y contraseña se introducen en pantalla; no se guardan en el código ni en propiedades de compilación. El archivo local y los binarios propietarios están excluidos de Git.
+El WS determina el emplazamiento por número de serie y lo devuelve en `emplazamiento_POS` al abrir el servicio. El precio del soporte debe coincidir con el WS. Usuario y contraseña se introducen en pantalla. El archivo local y los binarios propietarios están excluidos de Git.
 
-Las direcciones deben apuntar a la raíz de cada servicio. El cliente agrega las rutas `api/...`. `pos.base.url` configura Producción y `pos.testing.base.url` configura Testing, el ambiente predeterminado de una instalación nueva. Una actualización conserva el ambiente guardado y la sesión local de Producción de las versiones anteriores. La compilación habilita HTTP para los hosts configurados con ese protocolo. Para conservar el acceso HTTP a una URL guardada antes del selector, añade su host a `pos.http.hosts` antes de compilar.
+Las direcciones deben apuntar a la raíz de cada servicio. El cliente agrega las rutas `api/...`. `pos.base.url` configura Producción, el ambiente predeterminado de una instalación nueva, y `pos.testing.base.url` configura Testing. Una actualización conserva el ambiente guardado y la sesión local de instalaciones anteriores. La compilación habilita HTTP para los hosts configurados con ese protocolo. Para conservar el acceso HTTP a una URL guardada antes del selector, añade su host a `pos.http.hosts` antes de compilar.
 
 ## Compilación y ejecución
 
@@ -79,7 +78,7 @@ La compilación `paxRelease` genera un APK sin firma si no se ha configurado la 
 
 La caja habitual «Contraseña» de bloqueo y de inicio de sesión admite hasta doce dígitos cuando está configurado el acceso local. En el login, usa el usuario `00` y confirma la clave maestra de ocho dígitos con el check del teclado o «Ingresar». En la pantalla bloqueada, confirma la clave con el check del teclado. La contraseña normal de cuatro dígitos conserva su botón y su acción de teclado habituales.
 
-La comprobación de la clave es local y permite mostrar las barras del sistema y usar Inicio para volver al menú de Android, aunque el WS no responda. Mantiene el perfil, el token, los permisos financieros y los registros del servicio. Termina al apagar la pantalla, al usar de nuevo la contraseña normal o después de diez minutos; recuperar conexión no interrumpe este mantenimiento.
+La comprobación de la clave es local y permite mostrar las barras del sistema y usar Inicio para volver al menú de Android, aunque el WS no responda. Mantiene el perfil, el token, los permisos financieros y los registros del servicio. Termina al apagar la pantalla, al usar de nuevo la contraseña normal o después de diez minutos. El acceso concedido por el gesto en «Verificar servicio» también termina al confirmar y reanudar el servicio.
 
 Se configura por instalación mediante `pos.maintenance.master.verifier` en `local.properties`, excluido de Git: un verificador PBKDF2-HMAC-SHA256 de 120 000 iteraciones, sal de 16 bytes y resultado de 32 bytes, ambos en Base64 y separados por `:`. Sin verificador configurado, los campos conservan el límite normal de cuatro dígitos. Cinco claves maestras incorrectas bloquean nuevos intentos durante treinta segundos. Preparar/confirmar una operación, cerrar un servicio o imprimir bloquea el acceso de mantenimiento mientras se completa ese trabajo. La autorización local no modifica ni elimina una operación incierta.
 

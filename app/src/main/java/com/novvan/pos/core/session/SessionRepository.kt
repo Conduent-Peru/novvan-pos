@@ -1,6 +1,7 @@
 package com.novvan.pos.core.session
 
 import com.novvan.pos.core.network.DeviceApi
+import com.novvan.pos.core.network.ConnectionDiagnostics
 import com.novvan.pos.core.network.SessionApi
 import com.novvan.pos.core.network.dto.*
 import com.novvan.pos.core.session.storage.SessionPhase
@@ -14,6 +15,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 import java.time.format.ResolverStyle
 import java.util.Locale
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,7 +39,7 @@ class SessionRepository(
     private val nowMillis: () -> Long = System::currentTimeMillis,
     private val credentialDispatcher: kotlinx.coroutines.CoroutineDispatcher = kotlinx.coroutines.Dispatchers.Default,
     private val cardOperationGuard: (UserRole) -> Unit = {},
-    private val onInvalidService: suspend (InvalidServiceReceipt) -> String? = { null },
+    private val connectionDiagnostics: ConnectionDiagnostics? = null,
 ) {
     private val mutex = Mutex()
     private val mutableState = MutableStateFlow(SessionSnapshot())
@@ -79,10 +81,15 @@ class SessionRepository(
         }
         // Desbloquear verifica el servicio existente; POSLogin podría abrir otro y no se usa aquí.
         onVerified()
-        recoverActive(current)
-        if (state.value.status == SessionStatus.SIGNED_OUT) return@withLock
+        val recovered = try {
+            recoverActiveRecord(current)
+        } catch (error: Exception) {
+            if (!isConnectionFailure(error)) throw error
+            throw SessionException("No se pudo verificar el servicio. Vuelve a intentar cuando se restablezca la conexión.",
+                transientConnection = true)
+        } ?: return@withLock
         lastActivityAt = nowMillis()
-        persist(record!!.copy(isLocked = false, lastActivityAt = lastActivityAt,
+        persist(recovered.copy(isLocked = false, lastActivityAt = lastActivityAt,
             unlockAttempts = 0, unlockAllowedAt = 0))
         publish(SessionStatus.ACTIVE)
     }
@@ -117,29 +124,38 @@ class SessionRepository(
         }
     }
 
-    suspend fun login(serialNumber: String, agent: String, password: String, site: Int,
+    suspend fun login(serialNumber: String, agent: String, password: String,
         onAuthenticatedProfile: (SessionSnapshot) -> Unit = {}) = mutex.withLock {
-        requireCredentials(serialNumber, agent, password, site)
-        val previous = record
-        val uncertain = previous?.phase == SessionPhase.OPENING
+        requireCredentials(serialNumber, agent, password)
+        val agentCode = agent.toInt()
         if (state.value.status !in setOf(SessionStatus.SIGNED_OUT, SessionStatus.OPENING_UNCERTAIN)) {
             throw SessionException("Primero debe resolverse el servicio guardado en este equipo.")
         }
-        if (uncertain && (previous!!.serialNumber != serialNumber || previous.agentCode != agent.toInt() || previous.siteCode != site)) {
-            throw SessionException("Reintenta la apertura pendiente con el mismo agente y emplazamiento.")
+        record?.takeIf { it.phase == SessionPhase.OPENING }?.let { pending ->
+            requireBinding(pending, serialNumber)
+            // A different authenticated user can replace an uncertain opening only after
+            // the server confirms that no service exists and cancels the original attempt.
+            if (pending.agentCode != agentCode) resolvePendingOpeningLocked(serialNumber, agent, password)
         }
+        val previous = record
+        val uncertain = previous?.phase == SessionPhase.OPENING
         requireNoPendingCardTransaction()
-        val opening = SessionRecord(
-            serialNumber = serialNumber, agentCode = agent.toInt(), siteCode = site,
+        val opening = if (uncertain) checkNotNull(previous) else SessionRecord(
+            serialNumber = serialNumber, agentCode = agentCode, siteCode = UNASSIGNED_SITE,
             phase = SessionPhase.OPENING, serverBaseUrl = serverBaseUrl,
+            openingAttemptId = UUID.randomUUID().toString(),
         )
         // OPENING debe quedar persistido antes de llamar al WS: perder la respuesta no significa
         // que el servidor no haya abierto el servicio. El siguiente arranque conserva esa incertidumbre.
         persist(opening)
-        publish(SessionStatus.OPENING_UNCERTAIN, OPENING_NOTICE)
+        publish(SessionStatus.OPENING_UNCERTAIN)
         withContext(NonCancellable) {
             val response = try {
-                api.login(LoginRequest(serialNumber, agent.toInt(), password.toInt(), site))
+                val request = LoginRequest(serialNumber, agentCode, password.toInt(), opening.openingAttemptId)
+                if (connectionDiagnostics == null) api.login(request)
+                else connectionDiagnostics.attempt("APERTURA_SERVICIO", {
+                    if (it.estado_login == 0) "RESPUESTA_WS_OK" else "WS_${it.estado_login}"
+                }) { api.login(request) }
             } catch (error: Exception) {
                 // Los mensajes y cuerpos de excepción pueden incluir credenciales o tokens.
                 // El diagnóstico conserva únicamente la categoría del fallo.
@@ -152,8 +168,7 @@ class SessionRepository(
                     else -> "No se pudo procesar la respuesta de apertura."
                 }
                 val notice = "$reason $OPENING_NOTICE"
-                val transient = error is java.io.IOException ||
-                    error is retrofit2.HttpException && com.novvan.pos.core.network.isTemporaryHttpFailure(error.code())
+                val transient = isConnectionFailure(error)
                 publish(SessionStatus.OPENING_UNCERTAIN, if (transient) OPENING_NOTICE else notice)
                 throw SessionException(notice, transientConnection = transient)
             }
@@ -162,10 +177,12 @@ class SessionRepository(
                 if (response.estado_login == -701) {
                     // Invalid credentials do not create an invalid-service incident or print anything.
                     // A previous uncertain opening remains recoverable until its state is resolved.
-                    if (!uncertain) {
+                    if (!uncertain && response.POSToken.isNullOrBlank()) {
                         store.clear()
                         record = null
                         mutableState.value = SessionSnapshot(SessionStatus.SIGNED_OUT)
+                    } else {
+                        publish(SessionStatus.OPENING_UNCERTAIN, OPENING_NOTICE)
                     }
                     throw SessionException("Usuario o contraseña incorrectos.")
                 }
@@ -173,42 +190,36 @@ class SessionRepository(
                     val parameters = response.POS_Params?.let { SessionParameters.from(it, UserRole.UNKNOWN) }
                         ?: previous?.parameters ?: SessionParameters()
                     deviceRejectionMessage(response.estado_login, response.desc_estado, serialNumber, parameters)
+                } else if (response.estado_login in setOf(-702, -703)) {
+                    SERVICE_IN_USE_NOTICE
                 } else response.desc_estado?.trim()?.takeIf { it.isNotEmpty() } ?: when (response.estado_login) {
                     -303 -> "El servidor rechazó los parámetros de inicio de sesión."
                     -710 -> "El servidor no reconoce el token. Inicia sesión nuevamente."
                     else -> statusMessage(response.estado_login)
                 }
-                if (response.POSToken.isNullOrBlank()) {
+                // El rechazo de un reintento no resuelve el anterior. Un error interno o una
+                // respuesta contradictoria también pueden ocurrir después de crear el servicio.
+                if (!uncertain && response.estado_login in DEFINITE_LOGIN_REJECTIONS && response.POSToken.isNullOrBlank()) {
                     val reason = when (response.estado_login) {
                         -303 -> "Parámetros incorrectos."
                         -700 -> "El emplazamiento no existe."
-                        -701 -> "Usuario o clave incorrectos."
                         -702 -> "El emplazamiento ya tiene un servicio en uso."
                         -703 -> "Token o servicio ya abierto o en uso."
                         -704 -> "Equipo no autorizado."
                         -705 -> "Equipo bloqueado."
-                        -710 -> "Token no válido."
-                        -999 -> "Error interno del servidor. No se entregó un token."
                         else -> "El servidor rechazó el inicio de sesión sin entregar un token."
                     }
-                    val printWarning = invalidateService(opening, "POSLogin", reason, response.estado_login)
-                    throw SessionException(listOfNotNull(rejection, printWarning).joinToString(" "))
-                }
-                // A rejection carrying a token is outside the documented error contract.
-                // Preserve an earlier uncertain attempt for manual verification.
-                if (!uncertain && response.estado_login in setOf(-700, -701, -702, -704, -705)) {
-                    store.clear()
-                    record = null
-                    mutableState.value = SessionSnapshot(SessionStatus.SIGNED_OUT, notice = rejection)
+                    invalidateService(opening, "POSLogin", reason, response.estado_login)
+                } else {
+                    publish(SessionStatus.OPENING_UNCERTAIN, OPENING_NOTICE)
                 }
                 throw SessionException(rejection)
             }
             val token = response.POSToken?.takeIf { it.isNotBlank() }
                 ?: run {
                     runCatching { requestFailureDiagnostic("POSLogin: success without token") }
-                    invalidateService(opening.copy(serviceNumber = response.POS_NumService?.toLong(),
-                        startedAt = response.POS_DebutService), "POSLogin", "El servidor no entregó un token de servicio.", 0)
-                    return@withContext
+                    publish(SessionStatus.OPENING_UNCERTAIN, OPENING_NOTICE)
+                    throw SessionException(OPENING_NOTICE)
                 }
             // Incluso una respuesta exitosa incompleta puede dejar un token activo en el servidor.
             // Se conserva antes de validar el resto de datos para permitir su recuperación.
@@ -220,25 +231,21 @@ class SessionRepository(
                 consortiumName = response.emplazamiento_consorcio?.trim()?.takeIf(String::isNotEmpty),
                 siteDescription = response.desc_emplazamiento?.trim()?.takeIf(String::isNotEmpty),
             ).takeUnless { it == ServiceLocation() }
-            // Con el contrato nuevo, el WS asigna el emplazamiento por serial.
-            // Para una respuesta antigua se exige el emplazamiento de la solicitud.
-            val serverAssignsSite = response.corredor_id != null || location != null
-            val resolvedSite = response.emplazamiento_POS?.takeIf {
-                it in 100..999 && (serverAssignsSite || it == site)
-            }
+            val resolvedSite = response.emplazamiento_POS?.takeIf { it > UNASSIGNED_SITE }
             // Presentation only: this callback never grants access or publishes an active session.
             // The role is known before the password verifier and durable storage finish.
             if (resolvedSite != null && response.POS_NumService != null && validTimestamp(response.POS_DebutService)) {
                 onAuthenticatedProfile(SessionSnapshot(SessionStatus.OPENING_UNCERTAIN,
-                    service = ServiceSummary(agent.toInt(), resolvedSite, response.POS_NumService.toLong(), response.POS_DebutService, location),
+                    service = ServiceSummary(agentCode, resolvedSite, response.POS_NumService.toLong(), response.POS_DebutService, location),
                     userRole = role, parameters = parameters))
             }
             val active = opening.copy(
                 token = token, phase = SessionPhase.ACTIVE,
+                openingAttemptId = null,
                 serviceNumber = response.POS_NumService?.toLong(), startedAt = response.POS_DebutService,
                 userRole = role,
                 parameters = parameters,
-                siteCode = resolvedSite ?: site,
+                siteCode = resolvedSite ?: UNASSIGNED_SITE,
                 location = location,
                 passwordVerifier = withContext(credentialDispatcher) { PasswordVerifier.create(password) },
                 lastActivityAt = nowMillis(),
@@ -250,6 +257,54 @@ class SessionRepository(
                 throw SessionException(state.value.notice!!)
             }
             publish(SessionStatus.ACTIVE)
+            connectionDiagnostics?.event("SERVICIO", "ABIERTO")
+        }
+    }
+
+    suspend fun resolvePendingOpening(serialNumber: String, agent: String, password: String) = mutex.withLock {
+        resolvePendingOpeningLocked(serialNumber, agent, password)
+    }
+
+    private suspend fun resolvePendingOpeningLocked(serialNumber: String, agent: String, password: String) {
+        requireCredentials(serialNumber, agent, password)
+        val opening = record
+        if (opening?.phase != SessionPhase.OPENING || state.value.status != SessionStatus.OPENING_UNCERTAIN ||
+            unsavedRecord != null || opening.token != null || opening.invalidServiceReceipt != null) {
+            throw SessionException("No hay una apertura pendiente que se pueda liberar.")
+        }
+        requireBinding(opening, serialNumber)
+        val attempt = opening.openingAttemptId
+            ?: throw SessionException("Esta apertura pendiente requiere que soporte verifique el servicio.")
+        if (hasPendingCardTransaction()) {
+            throw SessionException("Hay una operación de tarjeta pendiente. Resuélvela antes de liberar la apertura.")
+        }
+        val confirmation = try {
+            api.resolvePendingOpening(ResolvePendingOpeningRequest(serialNumber, attempt, agent.toInt(), password.toInt()))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            val message = if (error is retrofit2.HttpException && error.code() == 404) {
+                "El servidor aún no permite verificar esta apertura. Contacta a soporte."
+            } else "No se pudo verificar la apertura pendiente. Vuelve a intentarlo."
+            throw SessionException(message, transientConnection = isConnectionFailure(error))
+        }
+        when (confirmation.estado_ws) {
+            -701 -> throw SessionException("Usuario o contraseña incorrectos.")
+            -702, -703 -> throw SessionException("El equipo tiene un servicio abierto o una apertura en proceso.")
+        }
+        if (confirmation.estado_ws != 0 || confirmation.sin_servicio_abierto != true ||
+            confirmation.pSerialCodePOS != serialNumber || confirmation.pOpeningAttemptId != attempt) {
+            throw SessionException("El servidor no confirmó que se pueda liberar la apertura pendiente.")
+        }
+        withContext(NonCancellable) {
+            try {
+                store.clear()
+            } catch (_: Exception) {
+                throw SessionException(STORAGE_NOTICE)
+            }
+            record = null
+            mutableState.value = SessionSnapshot(SessionStatus.SIGNED_OUT)
+            connectionDiagnostics?.event("APERTURA_PENDIENTE", "LIBERADA")
         }
     }
 
@@ -262,13 +317,18 @@ class SessionRepository(
             persist(current.copy(phase = SessionPhase.CLOSING))
             publish(SessionStatus.CLOSING_UNCERTAIN, CLOSING_NOTICE)
             val result = try {
-                api.logoff(LogoffRequest(current.serialNumber, current.requireToken()))
+                val request = LogoffRequest(current.serialNumber, current.requireToken())
+                if (connectionDiagnostics == null) api.logoff(request)
+                else connectionDiagnostics.attempt("CIERRE_SERVICIO", {
+                    if (it.estado_logoff == 0) "RESPUESTA_WS_OK" else "WS_${it.estado_logoff}"
+                }) { api.logoff(request) }
             } catch (error: Exception) {
                 throw SessionException(CLOSING_NOTICE, transientConnection = isConnectionFailure(error))
             }
             if (result.estado_logoff != 0) throw SessionException(statusMessage(result.estado_logoff, result.desc_estado))
             persist(current.copy(phase = SessionPhase.CLOSED, printClosedTicket = true))
             publish(SessionStatus.CLOSED)
+            connectionDiagnostics?.event("SERVICIO", "CERRADO")
         }
     }
 
@@ -312,7 +372,7 @@ class SessionRepository(
                         throw SessionException("Tu usuario no tiene habilitada la consulta de tarjetas.")
                     }
                 }
-            }))
+            }, cardInfoRetryCount = current.parameters.cardInfoRetryCount))
     }
 
     /** Recupera un cobro aceptado aun con batería baja o permisos de operación revocados. */
@@ -324,7 +384,8 @@ class SessionRepository(
         block(TransactionContext(serverBaseUrl, current.serialNumber, service, current.requireToken(),
             maximumReloadAmountCent = current.parameters.maximumReloadAmountCent,
             operationGuard = denyNewOperation,
-            permissionGuard = { denyNewOperation() }))
+            permissionGuard = { denyNewOperation() },
+            cardInfoRetryCount = current.parameters.cardInfoRetryCount))
     }
 
     private suspend fun requireNoPendingCardTransaction() {
@@ -495,7 +556,11 @@ class SessionRepository(
         persist(current.copy(lastActivityAt = lastActivityAt))
         publish(SessionStatus.SUSPENDED)
         try {
-            val response = device.suspendToken(current.deviceRequest())
+            val request = current.deviceRequest()
+            val response = if (connectionDiagnostics == null) device.suspendToken(request)
+                else connectionDiagnostics.attempt("SUSPENSION_SERVICIO", { if (it.status_ws == 0) "OK" else "WS_${it.status_ws}" }) {
+                    device.suspendToken(request)
+                }
             checkStatus(response.status_ws, response.desc_estado)
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -507,7 +572,8 @@ class SessionRepository(
 
     suspend fun reconnectDevice() = mutex.withLock {
         val current = record?.takeIf { it.phase == SessionPhase.ACTIVE } ?: return@withLock
-        if (state.value.status != SessionStatus.SUSPENDED) return@withLock
+        // Unlock verifies and reconnects the same service after a correct PIN.
+        if (state.value.status != SessionStatus.SUSPENDED || current.isLocked) return@withLock
         try {
             recoverActive(current)
         } catch (cancelled: CancellationException) {
@@ -544,26 +610,39 @@ class SessionRepository(
     }
 
     private suspend fun recoverActive(current: SessionRecord) {
-        val response = recoverTokenOrInvalidate(current) ?: return
+        val recovered = recoverActiveRecord(current) ?: return
+        persist(recovered.copy(isLocked = current.isLocked || (current.passwordVerifier != null &&
+            nowMillis() - lastActivityAt >= current.parameters.inactivityMinutes * 60_000L)))
+        publish(SessionStatus.ACTIVE)
+    }
+
+    private suspend fun recoverActiveRecord(current: SessionRecord): SessionRecord? =
+        if (connectionDiagnostics == null) requestActiveRecovery(current)
+        else connectionDiagnostics.attempt("RECONEXION_SERVICIO", { if (it != null) "OK" else "SERVICIO_NO_VALIDO" }) {
+            requestActiveRecovery(current)
+        }
+
+    private suspend fun requestActiveRecovery(current: SessionRecord): SessionRecord? {
+        val response = recoverTokenOrInvalidate(current) ?: return null
         checkStatus(response.estado_ws, response.desc_estado)
         val recoveredStartedAt = normalizeRecoveredTimestamp(response.FechaIniServicio)
-        if (response.NumAgente != current.agentCode || response.NumEmplazamiento != current.siteCode ||
+        val recoveredSite = response.NumEmplazamiento?.takeIf { it > UNASSIGNED_SITE }
+        if (response.NumAgente != current.agentCode || recoveredSite == null ||
+            (current.siteCode != UNASSIGNED_SITE && recoveredSite != current.siteCode) ||
             response.NumServicio == null || recoveredStartedAt == null ||
             (current.serviceNumber != null && current.serviceNumber != response.NumServicio.toLong())
         ) throw SessionException(INVALID_RESPONSE)
         val connection = device.reconnect(current.deviceRequest())
         checkStatus(connection.status_ws, connection.desc_estado)
-        persist(current.copy(
+        return current.copy(
             phase = SessionPhase.ACTIVE,
+            siteCode = recoveredSite,
             serviceNumber = response.NumServicio.toLong(),
             startedAt = current.startedAt?.takeIf(::validTimestamp) ?: recoveredStartedAt,
-            isLocked = current.isLocked || (current.passwordVerifier != null &&
-                nowMillis() - lastActivityAt >= current.parameters.inactivityMinutes * 60_000L),
-        ))
-        publish(SessionStatus.ACTIVE)
+        )
     }
 
-    private suspend fun invalidateService(current: SessionRecord, source: String, reason: String, code: Int? = null): String? {
+    private suspend fun invalidateService(current: SessionRecord, source: String, reason: String, code: Int? = null) {
         // Que el token haya vencido no elimina la evidencia de una transacción interrumpida.
         requireNoPendingCardTransaction()
         val receipt = InvalidServiceReceipt(
@@ -574,23 +653,26 @@ class SessionRepository(
                 .toLocalDateTime().format(TIMESTAMP_FORMAT),
             source = source, reason = reason, statusCode = code,
         )
-        // Persist the incident before printing; a restart reuses its print identity.
+        // Persist the invalidation before clearing the session so a restart can finish it locally.
         val invalid = current.copy(invalidServiceReceipt = receipt)
         persist(invalid)
-        return finishInvalidService(invalid)
+        finishInvalidService(invalid)
     }
 
     private suspend fun finishInvalidService(current: SessionRecord) = withContext(NonCancellable) {
-        publish(SessionStatus.BLOCKED, "Servicio inválido. Preparando tiquet…")
-        val printNotice = try { onInvalidService(checkNotNull(current.invalidServiceReceipt)) }
-        catch (_: Exception) { "No se confirmó la impresión del tiquet. Revisa el papel y la impresora." }
-        store.clear()
+        val incident = checkNotNull(current.invalidServiceReceipt)
+        val notice = if (incident.statusCode in setOf(-702, -703)) SERVICE_IN_USE_NOTICE
+            else "${incident.reason} Inicia sesión nuevamente."
+        try {
+            store.clear()
+        } catch (_: SessionStorageException) {
+            publish(SessionStatus.BLOCKED, STORAGE_NOTICE)
+            throw SessionException(STORAGE_NOTICE)
+        }
         record = null
         unsavedRecord = null
         historyEntries = emptyList()
-        mutableState.value = SessionSnapshot(SessionStatus.SIGNED_OUT,
-            notice = listOfNotNull("Servicio inválido. Inicia sesión nuevamente.", printNotice).joinToString(" "))
-        printNotice
+        mutableState.value = SessionSnapshot(SessionStatus.SIGNED_OUT, notice = notice)
     }
 
     private suspend fun resolveClosing(current: SessionRecord) {
@@ -704,12 +786,11 @@ class SessionRepository(
         return validTimestamp(timestamp) && timestamp!!.startsWith(today)
     }
 
-    private fun requireCredentials(serial: String, agent: String, password: String, site: Int) {
+    private fun requireCredentials(serial: String, agent: String, password: String) {
         if (serial.isBlank()) throw SessionException("No se pudo obtener el serial del terminal.")
         if (!agent.matches(Regex("[0-9]{4}")) || !password.matches(Regex("[0-9]{4}"))) {
             throw SessionException("El usuario y la clave deben tener cuatro dígitos.")
         }
-        if (site !in 100..999) throw SessionException("Configura un emplazamiento de tres dígitos.")
     }
 
     private fun checkStatus(code: Int, description: String? = null) {
@@ -733,12 +814,18 @@ class SessionRepository(
         throw SessionException("No se pudo consultar el servicio. Verifica la red y vuelve a intentarlo.")
     }
 
-    private fun isConnectionFailure(error: Exception) = error is java.io.IOException ||
-        error is retrofit2.HttpException || (error is SessionException && error.transientConnection)
+    private fun isConnectionFailure(error: Exception) = when (error) {
+        is java.io.IOException -> true
+        is retrofit2.HttpException -> com.novvan.pos.core.network.isTemporaryHttpFailure(error.code())
+        is SessionException -> error.transientConnection
+        else -> false
+    }
 
     private fun safeMessage(error: Exception, fallback: String) = when (error) {
         is SessionException -> error.message ?: fallback
         is SessionStorageException -> STORAGE_NOTICE
+        is retrofit2.HttpException -> if (isConnectionFailure(error)) fallback
+            else "El servidor rechazó la verificación del servicio. Solicita revisar la configuración."
         else -> fallback
     }
 
@@ -795,10 +882,13 @@ class SessionRepository(
 
     private companion object {
         const val DAILY_SERVICE_LOOKBACK_DAYS = 1
-        const val OPENING_NOTICE = "No se confirmó la apertura. Puedes reintentar manualmente con el mismo agente; si el emplazamiento está en uso, solicita al proveedor verificar la sesión."
+        const val OPENING_NOTICE = "No se confirmó la apertura."
         const val CLOSING_NOTICE = "No se confirmó el cierre completo. Se conserva la sesión; solicita al proveedor verificar el cierre antes de abrir otro servicio."
         const val CLOSING_DECLARATION_NOTICE = "Existe una declaración cerrada, pero el cierre completo no está confirmado. Se conserva la sesión; solicita al proveedor verificar el cierre antes de abrir otro servicio."
         const val RECOVERY_NOTICE = "No se pudo verificar el servicio guardado. Se conserva la sesión; revisa la conexión y vuelve a intentarlo."
+        private const val UNASSIGNED_SITE = 0
+        private val DEFINITE_LOGIN_REJECTIONS = setOf(-303, -700, -702, -703, -704, -705)
+        private const val SERVICE_IN_USE_NOTICE = "Ya hay un servicio abierto. Solicita verificar el servicio existente antes de abrir otro."
         const val STORAGE_NOTICE = "No se pudo guardar o leer la sesión de forma segura. Mantén la aplicación abierta y reintenta la recuperación."
         const val INVALID_RESPONSE = "El servidor devolvió datos incompletos o inconsistentes. Se conserva la sesión para su verificación."
         val CANONICAL_TIMESTAMP = Regex("[0-9]{14}")

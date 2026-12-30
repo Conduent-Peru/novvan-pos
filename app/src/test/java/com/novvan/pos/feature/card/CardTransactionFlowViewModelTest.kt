@@ -18,6 +18,10 @@ import com.novvan.pos.core.session.UserRole
 import com.novvan.pos.core.printing.ReceiptPrinter
 import com.novvan.pos.core.printing.TicketPrintOutcome
 import com.novvan.pos.core.printing.PrintableTicket
+import com.novvan.pos.core.printing.TicketFormatter
+import com.novvan.pos.core.printing.TicketPrintRecord
+import com.novvan.pos.core.printing.TicketPrintRepository
+import com.novvan.pos.core.printing.TicketPrintStore
 import com.novvan.pos.core.session.ServiceSummary
 import com.novvan.pos.core.session.ServiceTicket
 import com.novvan.pos.core.transaction.TransactionReceipt
@@ -25,10 +29,12 @@ import com.novvan.pos.core.session.storage.SessionPhase
 import com.novvan.pos.core.session.storage.SessionRecord
 import com.novvan.pos.core.session.storage.SessionStore
 import com.novvan.pos.core.transaction.CardTransactionCoordinator
+import com.novvan.pos.core.transaction.TransactionOperation
 import com.novvan.pos.core.transaction.TransactionJournal
 import com.novvan.pos.core.transaction.TransactionPhase
 import com.novvan.pos.core.transaction.TransactionRecord
 import java.io.IOException
+import java.math.BigDecimal
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -69,6 +75,102 @@ class CardTransactionFlowViewModelTest {
     fun tearDown() {
         viewModelStore.clear()
         Dispatchers.resetMain()
+    }
+
+    @Test
+    fun completeServiceFromLoginThroughReloadSaleReprintAndClose() = runTest(dispatcher) {
+        var logins = 0
+        var closes = 0
+        val sessionApi = object : SessionApi by FakeSessionApi() {
+            override suspend fun login(request: LoginRequest): LoginResponse {
+                logins++
+                assertEquals(1234, request.pCodigoAgente)
+                assertFalse(request.pOpeningAttemptId.isNullOrBlank())
+                return LoginResponse(0, TOKEN, 321, STARTED_AT, 77, POS_UserRole = UserRole.OPERATOR.code)
+            }
+            override suspend fun logoff(request: LogoffRequest): LogoffResponse {
+                closes++
+                assertEquals(TOKEN, request.pTokenPOS)
+                return LogoffResponse(0)
+            }
+            override suspend fun ticketService(request: TicketServiceRequest) = TicketServiceResponse(
+                0, STARTED_AT, "20261025130000", 321, 1234, 77,
+                BigDecimal(650), listOf(
+                    DeclarationEntry(0, "Soporte", 1, BigDecimal(450)),
+                    DeclarationEntry(1, "Recarga", 2, BigDecimal(200)),
+                ),
+            )
+        }
+        val fixture = Fixture(sessionApi = sessionApi)
+        fixture.sessionStore.record = null
+        fixture.sessions.restore(SERIAL)
+        assertEquals(SessionStatus.SIGNED_OUT, fixture.sessions.state.value.status)
+        fixture.sessions.login(SERIAL, "1234", "1234")
+        assertEquals(SessionStatus.ACTIVE, fixture.sessions.state.value.status)
+        val prints = mutableListOf<String>()
+        fixture.hardware.onPrint = { prints += it }
+        val printStore = object : TicketPrintStore {
+            var records = emptyList<TicketPrintRecord>()
+            override suspend fun load() = records
+            override suspend fun save(records: List<TicketPrintRecord>) {
+                this.records = records
+            }
+        }
+        val printer = TicketPrintRepository(fixture.hardware, printStore, TicketFormatter(BASE_URL))
+        val model = viewModel(fixture, printer)
+        fixture.api.onReload = {
+            ReloadCardResponse(0, CARD_ID, 1100, "0",
+                listOf(CardAction("4", 8, "22".repeat(16), 0, 0)), "4242")
+        }
+        model.start(CardFlowOperation.RECHARGE)
+        runCurrent()
+        model.prepare(100)
+        runCurrent()
+        assertEquals(CardFlowPhase.CONFIRMABLE, model.state.value.phase)
+        model.confirm()
+        runCurrent()
+        assertEquals(CardFlowPhase.SUCCESS, model.state.value.phase)
+        assertEquals(1100L, model.state.value.receipt!!.balanceAfterCent)
+        assertEquals(1, prints.size)
+        assertTrue(model.state.value.printMessage.orEmpty().contains("impreso"))
+        model.reprint()
+        runCurrent()
+        assertEquals(2, prints.size)
+        assertTrue(prints.last().startsWith("REIMPRESION"))
+        assertEquals(1, fixture.api.reloadCalls)
+
+        model.cancel()
+        fixture.api.balance = 0
+        fixture.api.saleTransactionId = "4243"
+        fixture.api.onTerminated = { ReloadTerminatedResponse(0, "0", CARD_ID, 100) }
+        model.start(CardFlowOperation.SALE)
+        runCurrent()
+        model.prepare(100)
+        runCurrent()
+        assertEquals(550L, model.state.value.preflight!!.totalCobradoCent)
+        model.confirm()
+        runCurrent()
+        assertEquals(CardFlowPhase.SUCCESS, model.state.value.phase)
+        assertEquals(450L, model.state.value.receipt!!.supportPriceCent)
+        assertEquals(3, prints.size)
+        assertEquals(1, fixture.api.loadCalls)
+        assertEquals(2, fixture.card.writes)
+        assertFalse(fixture.coordinator.hasPendingTransaction())
+        model.cancel()
+
+        fixture.sessions.closeService()
+        assertEquals(SessionStatus.CLOSED, fixture.sessions.state.value.status)
+        assertEquals(SessionPhase.CLOSED, fixture.sessionStore.record!!.phase)
+        val ticket = fixture.sessions.currentTicket()
+        assertTrue(printer.service(ticket, SERIAL).printed)
+        assertEquals(4, prints.size)
+        assertEquals(2L, ticket.operationCount)
+        fixture.sessions.prepareNewService()
+        assertEquals(SessionStatus.SIGNED_OUT, fixture.sessions.state.value.status)
+        assertEquals(1, logins)
+        assertEquals(1, closes)
+        assertEquals(1, fixture.api.reloadCalls)
+        assertEquals(1, fixture.api.loadCalls)
     }
 
     @Test
@@ -402,6 +504,30 @@ class CardTransactionFlowViewModelTest {
     }
 
     @Test
+    fun minus999ShowsRetryTextDuringCardReadThenRestoresVerifiedState() = runTest(dispatcher) {
+        val fixture = fixture(SessionParameters(cardInfoRetryCount = 1))
+        fixture.api.onInfo = { request ->
+            if (fixture.api.infoCalls == 1) CardInfoResponse(-999, desc_estado = "Unknown perfil")
+            else CardInfoResponse(0, request.pCardId, 1000, "General de prueba",
+                SALE_ID.take(12) + request.pCardId, 50, 20000)
+        }
+        val model = viewModel(fixture)
+
+        model.start(CardFlowOperation.RECHARGE)
+        runCurrent()
+
+        assertEquals(CardFlowPhase.READING, model.state.value.phase)
+        assertEquals("Reintentando lectura de tarjeta. Mantén la tarjeta en el lector.", model.state.value.message)
+        assertEquals(1, fixture.api.infoCalls)
+        advanceTimeBy(1_200)
+        runCurrent()
+
+        assertEquals(CardFlowPhase.DETECTED, model.state.value.phase)
+        assertEquals(2, fixture.api.infoCalls)
+        assertEquals("Tarjeta consultada. Revisa el saldo e ingresa el importe.", model.state.value.message)
+    }
+
+    @Test
     fun duplicateConfirmationPostsOnceAndReceiptWaitsForFinalAcknowledgement() = runTest(dispatcher) {
         val fixture = fixture()
         val reloadResponse = CompletableDeferred<ReloadCardResponse>()
@@ -500,14 +626,17 @@ class CardTransactionFlowViewModelTest {
         assertEquals(0, fixture.card.writes)
         assertEquals(0, fixture.api.terminatedCalls)
         assertFalse(model.state.value.message.orEmpty().contains("synthetic response lost"))
+        assertEquals("Revisa el saldo de la tarjeta. No repitas el cobro.", model.state.value.message)
 
         repeat(3) {
+            model.onConnectionRestored()
             model.confirm()
             model.prepare(100)
         }
         runCurrent()
 
         assertEquals(CardFlowPhase.RECOVERY_REQUIRED, model.state.value.phase)
+        assertEquals("Revisa el saldo de la tarjeta. No repitas el cobro.", model.state.value.message)
         assertNull(model.state.value.receipt)
         assertEquals(1, fixture.api.reloadCalls)
         assertEquals(0, fixture.api.terminatedCalls)
@@ -810,6 +939,60 @@ class CardTransactionFlowViewModelTest {
     }
 
     @Test
+    fun positiveBalanceBlocksSaleOnlyInProduction() = runTest(dispatcher) {
+        val production = fixture(requireZeroBalanceForSale = true)
+        production.api.balance = 1
+        val model = viewModel(production)
+        model.start(CardFlowOperation.SALE)
+        runCurrent()
+
+        val blocked = model.state.value
+        assertEquals(CardFlowPhase.DETECTED, blocked.phase)
+        val snapshot = checkNotNull(blocked.snapshot)
+        assertEquals(1L, snapshot.balanceCent)
+        assertTrue(snapshot.saleBlockedByBalance)
+        assertEquals("La tarjeta tiene saldo. Usa una tarjeta sin saldo para continuar.", blocked.message)
+        model.prepare(100)
+        model.confirm()
+        runCurrent()
+        assertEquals(blocked, model.state.value)
+        assertEquals(TransactionPhase.READY, production.journal.record?.phase)
+        val attempt = runCatching {
+            production.sessions.withActiveTransactionContext {
+                production.coordinator.prepare(it, snapshot.snapshotId, TransactionOperation.SALE, 100)
+            }
+        }
+        assertEquals(blocked.message, attempt.exceptionOrNull()?.message)
+        assertEquals(0, production.api.loadCalls)
+        assertEquals(0, production.card.writes)
+
+        model.start(CardFlowOperation.RECHARGE, force = true)
+        runCurrent()
+        assertFalse(checkNotNull(model.state.value.snapshot).saleBlockedByBalance)
+        model.prepare(100)
+        runCurrent()
+        assertEquals(CardFlowPhase.CONFIRMABLE, model.state.value.phase)
+
+        production.api.balance = 0
+        model.start(CardFlowOperation.SALE, force = true)
+        runCurrent()
+        assertFalse(checkNotNull(model.state.value.snapshot).saleBlockedByBalance)
+        model.prepare(100)
+        runCurrent()
+        assertEquals(CardFlowPhase.CONFIRMABLE, model.state.value.phase)
+
+        val testing = fixture()
+        testing.api.balance = 1
+        val testingModel = viewModel(testing)
+        testingModel.start(CardFlowOperation.SALE)
+        runCurrent()
+        assertFalse(checkNotNull(testingModel.state.value.snapshot).saleBlockedByBalance)
+        testingModel.prepare(100)
+        runCurrent()
+        assertEquals(CardFlowPhase.CONFIRMABLE, testingModel.state.value.phase)
+    }
+
+    @Test
     fun consultationReadsWithItsOwnPermissionAndNeverPreparesOrPostsAPayment() = runTest(dispatcher) {
         val fixture = fixture(SessionParameters(userReloadEnabled = false, userLoadEnabled = false),
             cardOperationGuard = { error("The financial battery guard must not run for consultation") })
@@ -877,23 +1060,28 @@ class CardTransactionFlowViewModelTest {
     }
 
     private suspend fun fixture(parameters: SessionParameters = SessionParameters(),
-        cardOperationGuard: (UserRole) -> Unit = {}): Fixture = Fixture(parameters, cardOperationGuard).also {
+        requireZeroBalanceForSale: Boolean = false,
+        cardOperationGuard: (UserRole) -> Unit = {}): Fixture = Fixture(parameters, requireZeroBalanceForSale, cardOperationGuard).also {
         it.sessions.restore(SERIAL)
         assertEquals(SessionStatus.ACTIVE, it.sessions.state.value.status)
     }
 
     @Test
-    fun printFailurePreservesConfirmedRechargeAndManualReprintNeverRepeatsPayment() = runTest(dispatcher) {
+    fun successfulReprintRestoresMissingPreviewWithoutRepeatingPayment() = runTest(dispatcher) {
         val fixture = fixture()
         val printGate = CompletableDeferred<TicketPrintOutcome>()
         val copies = mutableListOf<Boolean>()
+        val original = PrintableTicket("original", "ORIGINAL DE RECARGA")
+        var archived: PrintableTicket? = null
         val printer = object : ReceiptPrinter {
+            override suspend fun transactionPreview(receipt: TransactionReceipt, serial: String): PrintableTicket? = archived
+
             override suspend fun transaction(receipt: TransactionReceipt, service: ServiceSummary, serial: String, reprint: Boolean): TicketPrintOutcome {
                 assertEquals(SERIAL, serial)
                 assertEquals(77L, service.serviceNumber)
                 copies += reprint
-                if (!reprint) throw IOException("Paper unavailable")
-                return printGate.await()
+                if (!reprint) throw IOException("Archive unavailable")
+                return printGate.await().also { if (it.printed) archived = original }
             }
             override suspend fun service(ticket: ServiceTicket, serial: String, reprint: Boolean): TicketPrintOutcome = error("No service close expected")
         }
@@ -908,6 +1096,9 @@ class CardTransactionFlowViewModelTest {
         assertFalse(model.state.value.printing)
         assertTrue(model.state.value.printMessage!!.contains("confirmada"))
         assertEquals(listOf(false), copies)
+        model.openTicketPreview()
+        runCurrent()
+        assertNotNull(model.state.value.ticketPreview?.error)
         repeat(4) { model.reprint() }
         runCurrent()
         assertTrue(model.state.value.printing)
@@ -918,6 +1109,10 @@ class CardTransactionFlowViewModelTest {
         runCurrent()
         assertEquals(CardFlowPhase.SUCCESS, model.state.value.phase)
         assertEquals("Tiquet impreso.", model.state.value.printMessage)
+        assertSame(original, model.state.value.ticketPreview?.ticket)
+        assertEquals(listOf(false, true), copies)
+        assertEquals(1, fixture.api.reloadCalls)
+        assertEquals(1, fixture.card.writes)
         assertFalse(fixture.coordinator.hasPendingTransaction())
     }
 
@@ -983,15 +1178,18 @@ class CardTransactionFlowViewModelTest {
     }
 
     private class Fixture(parameters: SessionParameters = SessionParameters(),
-        cardOperationGuard: (UserRole) -> Unit = {}) {
+        requireZeroBalanceForSale: Boolean = false,
+        cardOperationGuard: (UserRole) -> Unit = {},
+        sessionApi: SessionApi = FakeSessionApi()) {
         val journal = MemoryJournal()
         val card = FakeCard()
         val hardware = FakeHardware(card)
         val api = FakeCardApi()
-        val coordinator = CardTransactionCoordinator(api, hardware, journal, 450)
+        val coordinator = CardTransactionCoordinator(api, hardware, journal, 450,
+            requireZeroBalanceForSale = requireZeroBalanceForSale)
         val sessionStore = MemorySessionStore(parameters)
         val sessions = SessionRepository(
-            FakeSessionApi(), FakeDeviceApi(), sessionStore, BASE_URL,
+            sessionApi, FakeDeviceApi(), sessionStore, BASE_URL,
             coordinator::hasPendingTransaction,
             cardOperationGuard = cardOperationGuard,
         )
@@ -1022,6 +1220,8 @@ class CardTransactionFlowViewModelTest {
     }
 
     private class FakeSessionApi : SessionApi {
+        override suspend fun resolvePendingOpening(request: com.novvan.pos.core.network.dto.ResolvePendingOpeningRequest) =
+            error("No opening verification expected")
         override suspend fun ticketFormat(request: com.novvan.pos.core.network.dto.TicketFormatRequest) =
             com.novvan.pos.core.network.dto.TicketFormatResponse(-999)
         override suspend fun recoverToken(request: RecoverTokenRequest) =
@@ -1041,6 +1241,7 @@ class CardTransactionFlowViewModelTest {
     }
 
     private class FakeHardware(private val card: FakeCard) : TerminalHardware {
+        var onPrint: (String) -> Unit = { error("No ticket expected") }
         override var supportsCardPresence = false
         var cardPresent = true
         var pollCalls = 0
@@ -1049,7 +1250,7 @@ class CardTransactionFlowViewModelTest {
         override suspend fun inspect() = TerminalInfo("PAX", "Test terminal", SERIAL, "Test SDK", true)
         override suspend fun <T> withCardSession(block: suspend (TransactionCardSession) -> T): T = block(card)
         override suspend fun detectCard(timeoutMillis: Long): DetectedCard = error("The full transaction reader is required")
-        override suspend fun printTicket(text: String): Unit = error("No ticket expected")
+        override suspend fun printTicket(text: String) = onPrint(text)
     }
 
     private class FakeCard : TransactionCardSession {
@@ -1075,6 +1276,7 @@ class CardTransactionFlowViewModelTest {
     }
 
     private class FakeCardApi : CardApi {
+        var saleTransactionId = "4242"
         var balance = 1000L
         var loadCalls = 0
         var infoCalls = 0
@@ -1085,18 +1287,21 @@ class CardTransactionFlowViewModelTest {
         var onTerminated: suspend () -> ReloadTerminatedResponse = { confirmedReload() }
         var onVerify: suspend () -> VerifyClaimIdResponse = { error("No claim ID was issued") }
         var onKeys: suspend () -> CardKeysResponse = { CardKeysResponse(0, List(16) { "001122334455" }) }
+        var onInfo: suspend (CardInfoRequest) -> CardInfoResponse = { request ->
+            CardInfoResponse(0, request.pCardId, balance, "General de prueba", SALE_ID.take(12) + request.pCardId, 50, 20000)
+        }
         override suspend fun getVersion() = listOf("test")
         override suspend fun getCardKeys(request: CardKeysRequest) = onKeys()
         override suspend fun getCardInfo(request: CardInfoRequest): CardInfoResponse {
             infoCalls++
-            return CardInfoResponse(0, request.pCardId, balance, "General de prueba", SALE_ID.take(12) + request.pCardId, 50, 20000)
+            return onInfo(request)
         }
         override suspend fun loadCard(request: LoadCardRequest): LoadCardResponse {
             loadCalls++
             assertEquals(100L, request.pAmountReload)
             assertEquals(0L, request.pBalanceCard)
             assertEquals(SALE_ID, request.pSaleID)
-            return LoadCardResponse(0, CARD_ID, 100, "0", listOf(CardAction("4", 8, "11".repeat(16), 0, 0)), "4242")
+            return LoadCardResponse(0, CARD_ID, 100, "0", listOf(CardAction("4", 8, "11".repeat(16), 0, 0)), saleTransactionId)
         }
         override suspend fun reloadCard(request: ReloadCardRequest): ReloadCardResponse {
             reloadCalls++

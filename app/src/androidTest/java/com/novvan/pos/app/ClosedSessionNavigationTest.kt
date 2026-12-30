@@ -2,6 +2,11 @@ package com.novvan.pos.app
 
 import com.novvan.pos.closeTestActivity
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -16,13 +21,17 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import androidx.lifecycle.ViewModelStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.novvan.pos.core.hardware.DetectedCard
 import com.novvan.pos.core.hardware.TerminalHardware
 import com.novvan.pos.core.hardware.TerminalInfo
+import com.novvan.pos.core.device.EmergencyMaintenanceState
 import com.novvan.pos.core.network.DeviceApi
 import com.novvan.pos.core.network.SessionApi
+import com.novvan.pos.core.network.ConnectionStatus
 import com.novvan.pos.core.network.dto.DeviceStatusResponse
 import com.novvan.pos.core.network.dto.DeviceTokenRequest
 import com.novvan.pos.core.network.dto.ListServicesRequest
@@ -36,6 +45,7 @@ import com.novvan.pos.core.network.dto.RecoverTokenResponse
 import com.novvan.pos.core.network.dto.TicketServiceRequest
 import com.novvan.pos.core.network.dto.TicketServiceResponse
 import com.novvan.pos.core.session.SessionRepository
+import com.novvan.pos.core.session.PasswordVerifier
 import com.novvan.pos.core.session.SessionStatus
 import com.novvan.pos.core.session.UserRole
 import com.novvan.pos.core.printing.ReceiptPrinter
@@ -49,6 +59,8 @@ import com.novvan.pos.core.session.storage.SessionRecord
 import com.novvan.pos.core.session.storage.SessionStore
 import com.novvan.pos.feature.card.CardFlowViewModel
 import com.novvan.pos.feature.login.SessionViewModel
+import com.novvan.pos.ui.components.LocalMaintenanceCredentials
+import com.novvan.pos.ui.components.MaintenanceCredentials
 import com.novvan.pos.ui.theme.NovvanPOSTheme
 import java.math.BigDecimal
 import kotlinx.coroutines.CompletableDeferred
@@ -68,10 +80,50 @@ class ClosedSessionNavigationTest {
 
     private val modelStore = ViewModelStore()
 
-    @Test fun unauthorizedRecoveryPrintsIncidentAndReturnsToLogin() = invalidRecovery(-704)
-    @Test fun blacklistedRecoveryPrintsIncidentAndReturnsToLogin() = invalidRecovery(-705)
-    @Test fun invalidTokenRecoveryPrintsIncidentAndReturnsToLogin() = invalidRecovery(-710)
-    @Test fun blacklistedClosingRecoveryPrintsIncidentAndReturnsToLogin() = invalidRecovery(-705, SessionPhase.CLOSING)
+    @Test fun unauthorizedRecoveryReturnsToLogin() = invalidRecovery(-704)
+    @Test fun blacklistedRecoveryReturnsToLogin() = invalidRecovery(-705)
+    @Test fun invalidTokenRecoveryReturnsToLogin() = invalidRecovery(-710)
+    @Test fun blacklistedClosingRecoveryReturnsToLogin() = invalidRecovery(-705, SessionPhase.CLOSING)
+
+    @Test fun networkNoticeStaysVisibleDuringTheLockAndTheHomeSkeleton() {
+        val hardware = gatedHardware(CompletableDeferred(TerminalInfo("PAX", "Synthetic", SERIAL, "test", true)))
+        val api = activeSessionApi()
+        val store = ClosedMemoryStore(SessionPhase.ACTIVE).apply {
+            record = record.copy(isLocked = true, passwordVerifier = PasswordVerifier.create("1234"))
+        }
+        val repository = SessionRepository(api, UnusedDeviceApi(allowReconnect = true), store, SERVER)
+        val connection = mutableStateOf(ConnectionStatus.OFFLINE)
+        var checks = 0
+        val session = renderApp(repository, hardware,
+            connection = { connection.value }, checkConnectionOnLock = { checks++ })
+        compose.waitUntil(5_000) { session.state.value.session.isLocked && !session.state.value.busy }
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithText("Pantalla bloqueada").assertIsDisplayed()
+        compose.onNodeWithText("Sin red. Esperando conexión…").assertIsDisplayed()
+        compose.onNodeWithTag("connection-status-icon").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(1, checks) }
+
+        val finishRecovery = CompletableDeferred<Unit>()
+        val recover = api.onRecover
+        compose.runOnIdle { api.onRecover = { finishRecovery.await(); recover(it) } }
+        val password = compose.onNodeWithText("Contraseña")
+        password.performTextInput("1234")
+        password.performImeAction()
+        // The A920 Pro can take more than five seconds on a cold PBKDF2 verification.
+        compose.waitUntil(15_000) { session.state.value.accessPreview != null }
+        compose.onNodeWithContentDescription("Cargando inicio").assertIsDisplayed()
+        compose.onNodeWithText("Sin red. Esperando conexión…").assertIsDisplayed()
+        compose.runOnIdle { connection.value = ConnectionStatus.RECONNECTING }
+        compose.onNodeWithText("Reconectando…").assertIsDisplayed()
+        compose.onNodeWithTag("connection-status-icon").assertIsDisplayed()
+        compose.onNodeWithText("Verificando servicio…").assertDoesNotExist()
+        compose.runOnIdle { connection.value = ConnectionStatus.ONLINE }
+        finishRecovery.complete(Unit)
+        compose.waitUntil(5_000) { !session.state.value.session.isLocked && !session.state.value.busy }
+        compose.onNodeWithText("Servicio abierto").assertIsDisplayed()
+        compose.onNodeWithText("Reconectando…").assertDoesNotExist()
+        compose.onNodeWithTag("connection-status-icon").assertDoesNotExist()
+    }
 
     @Test fun recoveryOutageUsesOnlyTheConnectionBannerAndRetriesTheStoredService() {
         val hardware = gatedHardware(CompletableDeferred(TerminalInfo("PAX", "Synthetic", SERIAL, "test", true)))
@@ -84,25 +136,87 @@ class ClosedSessionNavigationTest {
         compose.waitUntil(5_000) { session.state.value.session.status == SessionStatus.BLOCKED && !session.state.value.busy }
         compose.onNodeWithText("Verificar servicio").assertIsDisplayed()
         compose.onNodeWithText("Revisa el servicio").assertDoesNotExist()
-        compose.onNodeWithText("Verifica tu conexión").assertIsDisplayed()
-        compose.runOnIdle { api.onRecover = { throw kotlinx.serialization.SerializationException("Invalid recovery response") } }
-        compose.onNodeWithText("Reintentar").performClick()
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithText("Reconectando…").assertIsDisplayed()
+        compose.onNodeWithText("Reintentar").assertDoesNotExist()
+        compose.onNodeWithText("Verificar estado del servicio").assertDoesNotExist()
+        compose.onNodeWithTag("connection-banner").performTouchInput { swipeLeft() }
+        compose.onNodeWithTag("connection-banner").assertDoesNotExist()
+        compose.onNodeWithText("Verificar servicio").assertIsDisplayed()
+        val reply = CompletableDeferred<Unit>()
+        compose.runOnIdle {
+            api.onRecover = {
+                reply.await()
+                throw kotlinx.serialization.SerializationException("Invalid recovery response")
+            }
+        }
+        compose.mainClock.advanceTimeBy(5_000)
+        compose.waitUntil(5_000) { session.state.value.busy }
+        compose.onNodeWithText("Reconectando…").assertDoesNotExist()
+        reply.complete(Unit)
         compose.waitUntil(5_000) { session.state.value.connectionError && !session.state.value.busy }
-        compose.onNodeWithText("Revisa el servicio").assertDoesNotExist()
-        compose.onNodeWithText("Verifica tu conexión").assertIsDisplayed()
         compose.runOnIdle { api.onRecover = success }
-        compose.onNodeWithText("Reintentar").performClick()
+        compose.mainClock.advanceTimeBy(5_000)
         compose.waitUntil(5_000) { session.state.value.session.status == SessionStatus.ACTIVE && !session.state.value.busy }
         compose.onNodeWithText("Servicio abierto").assertIsDisplayed()
-        compose.onNodeWithText("Verifica tu conexión").assertDoesNotExist()
+        compose.onNodeWithText("Reconectando…").assertDoesNotExist()
         compose.runOnIdle { assertEquals(0, api.logoffCalls); assertEquals(0, api.loginCalls) }
+    }
+
+    @Test fun offlineRestartAllowsMaintenanceThroughTheConnectionBannerAndPreservesTheService() {
+        val hardware = gatedHardware(CompletableDeferred(TerminalInfo("PAX", "Synthetic", SERIAL, "test", true)))
+        val api = activeSessionApi()
+        val success = api.onRecover
+        api.onRecover = { throw java.io.IOException("Offline") }
+        val stored = ClosedMemoryStore(SessionPhase.ACTIVE)
+        val repository = SessionRepository(api, UnusedDeviceApi(allowReconnect = true), stored, SERVER)
+        val connection = mutableStateOf(ConnectionStatus.OFFLINE)
+        val access = mutableStateOf(EmergencyMaintenanceState())
+        var checks = 0
+        val session = renderApp(repository, hardware, connection = { connection.value }, maintenance = {
+            MaintenanceCredentials(access.value, true, { candidate, current ->
+                assertTrue(current())
+                checks++
+                access.value = EmergencyMaintenanceState(granted = candidate == "13572468")
+            }, { access.value = EmergencyMaintenanceState() })
+        })
+        compose.waitUntil(5_000) { session.state.value.session.status == SessionStatus.BLOCKED && !session.state.value.busy }
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithText("Verificar servicio").assertIsDisplayed()
+        val banner = compose.onNodeWithTag("connection-banner").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val recovery = compose.onNodeWithTag("service-recovery")
+        val bounds = recovery.fetchSemanticsNode().boundsInRoot
+        val firstCorner = Offset(banner.left + banner.width * .2f - bounds.left, banner.center.y - bounds.top)
+        recovery.performTouchInput {
+            click(firstCorner)
+            click(Offset(width * .2f, height * .85f))
+            click(Offset(width * .8f, height * .85f))
+        }
+        compose.onNodeWithText("Acceso de mantenimiento").assertIsDisplayed()
+        compose.onNodeWithText("Contraseña").performTextInput("13572468")
+        compose.onNodeWithText("Contraseña").performImeAction()
+        compose.onNodeWithText("Mantenimiento habilitado").assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(1, checks)
+            assertEquals(SessionPhase.ACTIVE, stored.record.phase)
+            assertEquals(TOKEN, stored.record.token)
+            assertEquals(0, stored.clearCalls)
+            assertEquals(0, api.loginCalls)
+            assertEquals(0, api.logoffCalls)
+            api.onRecover = success
+            connection.value = ConnectionStatus.ONLINE
+        }
+        compose.waitUntil(5_000) { session.state.value.session.status == SessionStatus.ACTIVE && !session.state.value.busy }
+        compose.onNodeWithText("Servicio abierto").assertIsDisplayed()
+        compose.runOnIdle { assertFalse(access.value.granted) }
     }
 
     @Test fun recoveryFailureShowsCompactRetryWithoutTheRedNotice() {
         val hardware = gatedHardware(CompletableDeferred(TerminalInfo("PAX", "Synthetic", SERIAL, "test", true)))
         val api = activeSessionApi()
         val success = api.onRecover
-        api.onRecover = { error("Unexpected recovery error") }
+        val detail = "El proveedor debe verificar el estado del servicio."
+        api.onRecover = { RecoverTokenResponse(-999, desc_estado = detail) }
         val store = ClosedMemoryStore(SessionPhase.ACTIVE)
         val repository = SessionRepository(api, UnusedDeviceApi(allowReconnect = true), store, SERVER)
         val session = renderApp(repository, hardware)
@@ -112,6 +226,7 @@ class ClosedSessionNavigationTest {
         compose.onNodeWithText("Revisa el servicio").assertDoesNotExist()
         compose.onNodeWithText("Estado del servicio").assertDoesNotExist()
         compose.onNodeWithText("Servicio por verificar").assertIsDisplayed()
+        compose.onNodeWithText(detail).performScrollTo().assertIsDisplayed()
         compose.runOnIdle {
             assertEquals(SessionPhase.ACTIVE, store.record?.phase)
             api.onRecover = success
@@ -132,21 +247,8 @@ class ClosedSessionNavigationTest {
             override suspend fun clear() { saved = null }
         }
         val api = activeSessionApi().apply { onRecover = { RecoverTokenResponse(status) } }
-        val printed = mutableListOf<com.novvan.pos.core.session.InvalidServiceReceipt>()
-        val printFinished = CompletableDeferred<Unit>()
-        val repository = SessionRepository(api, UnusedDeviceApi(), stored, SERVER, onInvalidService = {
-            printed += it
-            printFinished.await()
-            null
-        })
+        val repository = SessionRepository(api, UnusedDeviceApi(), stored, SERVER)
         val model = renderApp(repository, hardware)
-        compose.waitUntil(5_000) { printed.size == 1 }
-        compose.runOnIdle {
-            assertTrue(model.state.value.busy)
-            assertEquals(SessionStatus.BLOCKED, model.state.value.session.status)
-            assertEquals(status, saved!!.invalidServiceReceipt!!.statusCode)
-            printFinished.complete(Unit)
-        }
         compose.waitUntil(5_000) { !model.state.value.busy }
         compose.onNodeWithContentDescription("Usuario").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Apertura de servicio").performScrollTo().assertIsDisplayed()
@@ -155,10 +257,20 @@ class ClosedSessionNavigationTest {
             assertTrue(saved == null)
             assertEquals(1, api.recoveryCalls)
             assertEquals(0, api.loginCalls)
+            assertFalse(model.state.value.printing)
+            assertEquals(null, model.state.value.printMessage)
         }
     }
 
-    @Test fun blacklistedLoginPrintsIncidentAndKeepsAccessForm() {
+    @Test fun blacklistedLoginKeepsAccessForm() {
+        rejectedLogin(-705, "Equipo bloqueado")
+    }
+
+    @Test fun freshInstallWithAnOpenServiceShowsTheServerConflictOnTheAccessForm() {
+        rejectedLogin(-702, "Ya hay un servicio abierto")
+    }
+
+    private fun rejectedLogin(status: Int, notice: String) {
         val hardware = gatedHardware(CompletableDeferred(TerminalInfo("PAX", "Synthetic terminal", SERIAL, "test", true)))
         var saved: SessionRecord? = null
         val stored = object : SessionStore {
@@ -166,23 +278,23 @@ class ClosedSessionNavigationTest {
             override suspend fun save(record: SessionRecord) { saved = record }
             override suspend fun clear() { saved = null }
         }
-        val api = activeSessionApi().apply { onLogin = { LoginResponse(-705) } }
-        val printed = mutableListOf<com.novvan.pos.core.session.InvalidServiceReceipt>()
-        val repository = SessionRepository(api, UnusedDeviceApi(), stored, SERVER,
-            onInvalidService = { printed += it; null })
+        val api = activeSessionApi().apply { onLogin = { LoginResponse(status) } }
+        val repository = SessionRepository(api, UnusedDeviceApi(), stored, SERVER)
         val model = renderApp(repository, hardware)
         compose.waitUntil(5_000) { !model.state.value.busy }
         compose.onNodeWithContentDescription("Usuario").performTextInput("1234")
         compose.onNodeWithContentDescription("Contraseña").performTextInput("4321")
         compose.onNodeWithContentDescription("Contraseña").performImeAction()
-        compose.waitUntil(5_000) { printed.size == 1 && !model.state.value.busy }
+        compose.waitUntil(5_000) { api.loginCalls == 1 && !model.state.value.busy }
         compose.onNodeWithText("Apertura de servicio").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(notice, substring = true).assertIsDisplayed()
         compose.runOnIdle {
-            assertEquals(-705, printed.single().statusCode)
-            assertEquals("POSLogin", printed.single().source)
             assertEquals(SessionStatus.SIGNED_OUT, model.state.value.session.status)
             assertTrue(saved == null)
             assertEquals(1, api.loginCalls)
+            assertEquals(0, api.recoveryCalls)
+            assertEquals(0, api.logoffCalls)
+            assertEquals(null, model.state.value.printMessage)
         }
     }
 
@@ -553,16 +665,24 @@ class ClosedSessionNavigationTest {
         }
     }
 
-    private fun renderApp(repository: SessionRepository, hardware: TerminalHardware, printer: ReceiptPrinter? = null): SessionViewModel {
+    private fun renderApp(repository: SessionRepository, hardware: TerminalHardware, printer: ReceiptPrinter? = null,
+        connection: () -> ConnectionStatus = { ConnectionStatus.ONLINE },
+        checkConnectionOnLock: () -> Unit = {},
+        maintenance: @Composable () -> MaintenanceCredentials? = { null },
+    ): SessionViewModel {
         lateinit var session: SessionViewModel
         lateinit var cards: CardFlowViewModel
         compose.runOnUiThread {
-            session = SessionViewModel(repository, hardware, "", SITE, null, printer = printer)
+            session = SessionViewModel(repository, hardware, "", null, printer = printer)
                 .also { modelStore.put("session", it) }
             cards = CardFlowViewModel(hardware).also { modelStore.put("cards", it) }
         }
         compose.setContent {
-            NovvanPOSTheme { NovvanApp(session, cards) }
+            NovvanPOSTheme {
+                CompositionLocalProvider(LocalMaintenanceCredentials provides maintenance()) {
+                    NovvanApp(session, cards, connection = connection(), checkConnectionOnLock = checkConnectionOnLock)
+                }
+            }
         }
         return session
     }
@@ -596,6 +716,8 @@ class ClosedSessionNavigationTest {
     }
 
     private class ClosedSessionApi(private val declarationFails: Boolean) : SessionApi {
+        override suspend fun resolvePendingOpening(request: com.novvan.pos.core.network.dto.ResolvePendingOpeningRequest) =
+            error("No opening verification expected")
         override suspend fun ticketFormat(request: com.novvan.pos.core.network.dto.TicketFormatRequest) =
             com.novvan.pos.core.network.dto.TicketFormatResponse(-999)
         var declarationCalls = 0

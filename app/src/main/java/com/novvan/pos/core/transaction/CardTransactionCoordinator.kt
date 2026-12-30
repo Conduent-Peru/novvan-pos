@@ -4,6 +4,7 @@ import com.novvan.pos.core.hardware.TransactionCardReader
 import com.novvan.pos.core.hardware.TransactionCardSession
 import com.novvan.pos.core.hardware.HardwareException
 import com.novvan.pos.core.network.CardApi
+import com.novvan.pos.core.network.ConnectionDiagnostics
 import com.novvan.pos.core.network.dto.*
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -19,6 +20,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Coordina lector, registro persistente y WS bajo el mismo mutex. Una operación conserva
@@ -29,7 +31,9 @@ class CardTransactionCoordinator(
     private val reader: TransactionCardReader,
     private val journal: TransactionJournal,
     private val saleSupportPriceCent: Long? = null,
+    private val requireZeroBalanceForSale: Boolean = false,
     private val onCardRead: suspend (TransactionContext, Boolean) -> Unit = { _, _ -> },
+    private val connectionDiagnostics: ConnectionDiagnostics? = null,
 ) {
     private val mutex = Mutex()
     private val journalCodec = TransactionJournalCodec()
@@ -62,7 +66,8 @@ class CardTransactionCoordinator(
             (value.serverTransactionId?.toLongOrNull() ?: 0L) > 0L)
     }
 
-    suspend fun inspectCard(context: TransactionContext, operation: TransactionOperation? = null): CardSnapshot = mutex.withLock {
+    suspend fun inspectCard(context: TransactionContext, operation: TransactionOperation? = null,
+        onCardInfoRetry: () -> Unit = {}): CardSnapshot = mutex.withLock {
         context.requireOperationAllowed(operation)
         val financialOperation = operation != null
         validateContext(context)
@@ -78,22 +83,27 @@ class CardTransactionCoordinator(
         var readStatus: Int? = null
         var cancelledRead = false
         try {
+            connectionDiagnostics?.event("LECTURA_TARJETA", "INICIADA")
             reader.withCardSession { card ->
                 readStatus = 0
                 validateReaderIdentity(card)
+                connectionDiagnostics?.event("LECTURA_TARJETA", "DETECTADA")
                 readStatus = null
                 value = changed(value, uidHex = card.uidHex, readerCardId = card.cardId)
                 save(value)
                 val keys = readKeys(context, card.cardId)
+                connectionDiagnostics?.event("LECTURA_TARJETA", "CLAVES_RECIBIDAS")
                 try {
                     readStatus = 0
                     val dump = readDump(card, keys)
+                    connectionDiagnostics?.event("LECTURA_TARJETA", "BLOQUES_LEIDOS")
                     readStatus = 1
                     value = changed(value, dumpFingerprint = fingerprint(dump.toByteArray()))
                     save(value)
-                    val info = api.getCardInfo(CardInfoRequest(card.cardId, dump, context.token))
+                    val info = getCardInfoWithRetry(context, card.cardId, dump, onCardInfoRetry)
                     if (info.status_ws != 0) throw TransactionException(statusMessage(info.status_ws, info.desc_estado))
                     validateInfo(info, card.cardId, requireReloadAvailability = financialOperation)
+                    connectionDiagnostics?.event("LECTURA_TARJETA", "VERIFICADA")
                     // El saldo se puede consultar aunque la tarjeta esté llena o no admita recarga.
                     // Los límites financieros se exigen al preparar la operación correspondiente.
                     val maximumReload = if (financialOperation) maximumReload(context, info.MaxReloadAmount!!)
@@ -109,14 +119,16 @@ class CardTransactionCoordinator(
                         minReloadCent = info.MinReloadAmount, maxReloadCent = maximumReload,
                     )
                     save(value)
-                    snapshot(value)
+                    snapshot(value, operation)
                 } finally { keys.forEach { it.fill(0) } }
             }
         } catch (cancelled: CancellationException) {
             cancelledRead = true
+            connectionDiagnostics?.event("LECTURA_TARJETA", "CANCELADA")
             save(changed(value, phase = TransactionPhase.READ_FAILED))
             throw cancelled
         } catch (error: Exception) {
+            connectionDiagnostics?.event("LECTURA_TARJETA", "FALLIDA")
             if (error is HardwareException && readStatus == null) readStatus = 0
             if (unsaved == null) save(changed(value, phase = TransactionPhase.READ_FAILED))
             throw safeError(error, "No se pudo consultar la tarjeta. Mantén la tarjeta sobre el lector y vuelve a intentar.")
@@ -125,7 +137,10 @@ class CardTransactionCoordinator(
             // como lecturas nuevas, ni los fallos de red o claves como tarjetas defectuosas.
             val status = readStatus
             if (status != null && (!cancelledRead || status == 1)) {
-                withContext(NonCancellable) { runCatching { onCardRead(context, status == 1) } }
+                // La telemetría es secundaria: una red lenta no debe retener la pantalla de lectura.
+                withContext(NonCancellable) {
+                    runCatching { withTimeoutOrNull(2_000L) { onCardRead(context, status == 1) } }
+                }
             }
         }
     }
@@ -142,8 +157,8 @@ class CardTransactionCoordinator(
         if (value.snapshotId != snapshotId || value.phase !in setOf(TransactionPhase.READY, TransactionPhase.PREPARED)) {
             throw TransactionException("Consulta la tarjeta nuevamente antes de confirmar el importe.")
         }
+        requireSellableBalance(operation, value.balanceBeforeCent!!)
         if (value.maxReloadCent == 0L) throw TransactionException(RELOAD_UNAVAILABLE_MESSAGE)
-        // LoadCard valida en el servidor si admite la venta con el saldo real de la tarjeta.
         val supportPrice = if (operation == TransactionOperation.SALE) {
             value.saleSupportPriceCent?.takeIf { it in 0..Int.MAX_VALUE.toLong() }
                 ?: throw TransactionException("Configura el precio del soporte para habilitar la venta.")
@@ -166,6 +181,7 @@ class CardTransactionCoordinator(
             throw TransactionException(PENDING)
         }
         context.requireOperationAllowed(value.operation)
+        requireSellableBalance(value.operation, value.balanceBeforeCent!!)
         if (value.amountCent!! > maximumReload(context, value.maxReloadCent!!)) {
             throw TransactionException("El importe excede el máximo autorizado para tu perfil. Consulta la tarjeta nuevamente.")
         }
@@ -322,10 +338,26 @@ class CardTransactionCoordinator(
         changed(value, phase = TransactionPhase.FINAL_ACKNOWLEDGED, lastStatus = 0).also { save(it) }
 
     private suspend fun finishFromCardInfo(context: TransactionContext, value: TransactionRecord, dump: String): TransactionReceipt {
-        val info = api.getCardInfo(CardInfoRequest(value.cardId!!, dump, context.token))
+        val info = getCardInfoWithRetry(context, value.cardId!!, dump)
         if (info.status_ws != 0) throw TransactionException(statusMessage(info.status_ws, info.desc_estado))
         if (info.CardId != value.cardId) throw TransactionException(INVALID)
         return finish(value, info.BalanceCard, dump)
+    }
+
+    /** El WS crea un SALEID por segundo para cada GetCardInfo. Sólo -999 admite otra consulta. */
+    private suspend fun getCardInfoWithRetry(context: TransactionContext, cardId: String, dump: String,
+        onRetry: () -> Unit = {}): CardInfoResponse {
+        val request = CardInfoRequest(cardId, dump, context.token)
+        suspend fun query(): CardInfoResponse = if (connectionDiagnostics == null) api.getCardInfo(request)
+            else connectionDiagnostics.attempt("CONSULTA_TARJETA", { "WS_${it.status_ws}" }) { api.getCardInfo(request) }
+        var response = query()
+        repeat(context.cardInfoRetryCount.coerceIn(0, 10)) {
+            if (response.status_ws != -999) return response
+            onRetry()
+            delay(1_200)
+            response = query()
+        }
+        return response
     }
 
     private suspend fun finish(record: TransactionRecord, balance: Long?, dump: String): TransactionReceipt {
@@ -461,7 +493,21 @@ class CardTransactionCoordinator(
         canonical
     } catch (_: Exception) { throw TransactionException(INVALID) }
 
-    private fun snapshot(value: TransactionRecord) = CardSnapshot(value.snapshotId, value.cardId!!, "••••${value.uidHex!!.takeLast(4)}", value.profile!!, value.balanceBeforeCent!!, value.minReloadCent!!, value.maxReloadCent!!, value.saleSupportPriceCent)
+    private fun snapshot(value: TransactionRecord, operation: TransactionOperation?): CardSnapshot {
+        val balance = checkNotNull(value.balanceBeforeCent)
+        return CardSnapshot(
+            value.snapshotId, value.cardId!!, "••••${value.uidHex!!.takeLast(4)}", value.profile!!,
+            balance, value.minReloadCent!!, value.maxReloadCent!!, value.saleSupportPriceCent,
+            saleBlockedByBalance = isSaleBlockedByBalance(operation, balance),
+        )
+    }
+
+    private fun isSaleBlockedByBalance(operation: TransactionOperation?, balanceCent: Long): Boolean =
+        requireZeroBalanceForSale && operation == TransactionOperation.SALE && balanceCent > 0L
+
+    private fun requireSellableBalance(operation: TransactionOperation?, balanceCent: Long) {
+        if (isSaleBlockedByBalance(operation, balanceCent)) throw TransactionException(SALE_BALANCE_BLOCKED_MESSAGE)
+    }
 
     private suspend fun requireRecord(context: TransactionContext): TransactionRecord {
         validateContext(context)
@@ -496,6 +542,7 @@ class CardTransactionCoordinator(
         // Un registro que no cabe no debe sustituir al anterior ni quedar pendiente de reintento.
         // Se conserva la versión persistida para poder archivarla incluso tras este rechazo.
         journalCodec.requireCapacity(value, reservedBytes)
+        val previousPhase = current?.phase
         current = value
         unsaved = value
         try {
@@ -503,6 +550,21 @@ class CardTransactionCoordinator(
             // unsaved sólo se libera cuando el almacenamiento confirma que terminó de guardar.
             withContext(NonCancellable) { journal.save(value) }
             unsaved = null
+            if (value.phase != previousPhase) {
+                val operation = when (value.operation) {
+                    TransactionOperation.RELOAD -> "RECARGA"
+                    TransactionOperation.SALE -> "VENTA"
+                    null -> null
+                }
+                val outcome = when (value.phase) {
+                    TransactionPhase.POSTING -> "INICIO_ENVIO"
+                    TransactionPhase.UNCERTAIN, TransactionPhase.RECOVERY_REQUIRED -> "PENDIENTE"
+                    TransactionPhase.CONFIRMED -> "CONFIRMADA"
+                    TransactionPhase.TRUNCATED -> "TRUNCA_ARCHIVADA"
+                    else -> null
+                }
+                if (operation != null && outcome != null) connectionDiagnostics?.event(operation, outcome)
+            }
         } catch (_: Exception) { throw TransactionException(STORAGE) }
     }
 

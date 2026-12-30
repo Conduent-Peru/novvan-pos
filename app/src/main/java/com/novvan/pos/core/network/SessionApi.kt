@@ -8,6 +8,8 @@ import com.novvan.pos.core.network.dto.LogoffRequest
 import com.novvan.pos.core.network.dto.LogoffResponse
 import com.novvan.pos.core.network.dto.RecoverTokenRequest
 import com.novvan.pos.core.network.dto.RecoverTokenResponse
+import com.novvan.pos.core.network.dto.ResolvePendingOpeningRequest
+import com.novvan.pos.core.network.dto.ResolvePendingOpeningResponse
 import com.novvan.pos.core.network.dto.TicketServiceRequest
 import com.novvan.pos.core.network.dto.TicketServiceResponse
 import com.novvan.pos.core.network.dto.TicketFormatRequest
@@ -18,6 +20,9 @@ import retrofit2.http.POST
 interface SessionApi {
     @POST("api/WSLogin/POSLogin")
     suspend fun login(@Body request: LoginRequest): LoginResponse
+
+    @POST("api/WSLogin/POSResolvePendingOpening")
+    suspend fun resolvePendingOpening(@Body request: ResolvePendingOpeningRequest): ResolvePendingOpeningResponse
 
     @POST("api/WSLogin/POSLogoff")
     suspend fun logoff(@Body request: LogoffRequest): LogoffResponse

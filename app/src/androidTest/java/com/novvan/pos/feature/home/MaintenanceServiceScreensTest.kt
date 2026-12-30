@@ -103,7 +103,7 @@ class MaintenanceServiceScreensTest {
 
     private fun assertNoFinancialSummary() {
         compose.onNodeWithText("Operaciones").assertDoesNotExist()
-        compose.onNodeWithText("S/ 6,50").assertDoesNotExist()
+        compose.onNodeWithText("S/ 6.50").assertDoesNotExist()
         compose.onNodeWithText("General").assertDoesNotExist()
     }
 

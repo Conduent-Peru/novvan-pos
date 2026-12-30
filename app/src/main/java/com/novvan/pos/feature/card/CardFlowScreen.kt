@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import com.novvan.pos.R
 import com.novvan.pos.core.transaction.CardSnapshot
 import com.novvan.pos.core.transaction.RELOAD_UNAVAILABLE_MESSAGE
+import com.novvan.pos.core.transaction.SALE_BALANCE_BLOCKED_MESSAGE
 import com.novvan.pos.ui.components.NoticeTone
 import com.novvan.pos.ui.theme.NovvanBorder
 import com.novvan.pos.ui.theme.NovvanNavy
@@ -67,13 +68,15 @@ fun CardFlowScreen(
     onPreview: () -> Unit = {},
     onDismissPreview: () -> Unit = {},
     onFinished: () -> Unit = onBack,
+    online: Boolean = true,
 ) {
     val sale = operation == CardFlowOperation.SALE
     val consultation = operation == CardFlowOperation.CONSULTATION
     val backDestination = if (state.phase == CardFlowPhase.SUCCESS && operation == CardFlowOperation.RECHARGE &&
         state.receipt != null) "Recarga de tarjeta" else "Servicio abierto"
     val saleReady = !sale || state.snapshot?.saleSupportPriceCent != null
-    val canEnterAmount = saleReady && state.snapshot?.reloadAvailable == true && !state.busy &&
+    val saleBlocked = sale && state.snapshot?.saleBlockedByBalance == true
+    val canEnterAmount = !saleBlocked && saleReady && state.snapshot?.reloadAvailable == true && !state.busy &&
         state.phase == CardFlowPhase.DETECTED
     Box(
         modifier = Modifier.fillMaxSize().background(Color(0xFFF7FBFC)),
@@ -90,7 +93,7 @@ fun CardFlowScreen(
                     "← $backDestination",
                     modifier = Modifier.clickable(
                         role = Role.Button,
-                        enabled = !state.busy,
+                        enabled = !state.busy || state.phase == CardFlowPhase.READING,
                         onClickLabel = "Volver a $backDestination",
                         onClick = onBack,
                     ),
@@ -134,11 +137,11 @@ fun CardFlowScreen(
                 PresentCardPanel(scale, showPrompt = state.snapshot == null && !reading)
                 CardReaderStatus(state, scale)
                 if (state.canRetryRecovery && state.phase == CardFlowPhase.RECOVERY_REQUIRED) {
-                    Button(onClick = onRecover, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
+                    Button(onClick = onRecover, enabled = online && !state.busy, modifier = Modifier.fillMaxWidth()) {
                         Text("Verificar operación pendiente")
                     }
                 }
-                if (!consultation && state.phase != CardFlowPhase.RECOVERY_REQUIRED) Surface(
+                if (!consultation && !saleBlocked && state.phase != CardFlowPhase.RECOVERY_REQUIRED) Surface(
                     onClick = onAmount,
                     enabled = canEnterAmount,
                     modifier = Modifier.fillMaxWidth().height((96 * scale).dp).testTag("card-reader-amount"),
@@ -156,7 +159,7 @@ fun CardFlowScreen(
                         )
                     }
                 }
-                if (sale && state.snapshot != null && !saleReady) Text(
+                if (sale && !saleBlocked && state.snapshot != null && !saleReady) Text(
                     "El precio del soporte no está configurado.",
                     color = NovvanSecondaryText,
                     style = MaterialTheme.typography.bodySmall.copy(
@@ -174,7 +177,7 @@ fun CardFlowScreen(
 private fun CardIdentifierPanel(sale: Boolean, snapshot: CardSnapshot?, scale: Float, loading: Boolean) {
     // Hidden samples size the placeholders without displaying unverified card data.
     val number = snapshot?.cardId ?: if (loading) "0000000000" else "—"
-    val balance = snapshot?.balanceCent?.let(::formatCardAmount) ?: if (loading) "S/ 0000,00" else "—"
+    val balance = snapshot?.balanceCent?.let(::formatCardAmount) ?: if (loading) "S/ 0,000.00" else "—"
     val profile = snapshot?.profile ?: if (loading) "Perfil de tarjeta" else "—"
     Surface(
         modifier = Modifier.fillMaxWidth().testTag("card-identifier").semantics {
@@ -300,6 +303,10 @@ private fun PaxIllustrationLabel(text: String, x: Float, y: Float, size: Float, 
 @Composable
 private fun CardReaderStatus(state: CardFlowUiState, scale: Float) {
     if (state.connectionError && state.phase == CardFlowPhase.ERROR) return
+    if (state.snapshot?.saleBlockedByBalance == true) {
+        ContextNotice(SALE_BALANCE_BLOCKED_MESSAGE, title = "Producto no vendible", tone = NoticeTone.INFORMATION)
+        return
+    }
     if (state.phase == CardFlowPhase.DETECTED && state.operation != CardFlowOperation.CONSULTATION &&
         state.snapshot?.reloadAvailable == false) {
         ContextNotice(RELOAD_UNAVAILABLE_MESSAGE, title = "Recarga no disponible", tone = NoticeTone.INFORMATION)
@@ -321,10 +328,13 @@ private fun CardReaderStatus(state: CardFlowUiState, scale: Float) {
         CardFlowPhase.SUCCESS -> "Operación confirmada."
         CardFlowPhase.RECOVERY_REQUIRED -> state.pendingGuidance
     }
-    if (state.phase in setOf(CardFlowPhase.ERROR, CardFlowPhase.RECOVERY_REQUIRED, CardFlowPhase.UNAVAILABLE)) {
+    if (state.phase == CardFlowPhase.RECOVERY_REQUIRED) {
+        ContextNotice(message = message, title = state.pendingTitle, tone = NoticeTone.INFORMATION)
+        return
+    }
+    if (state.phase in setOf(CardFlowPhase.ERROR, CardFlowPhase.UNAVAILABLE)) {
         ContextNotice(message = message,
-            title = if (state.phase == CardFlowPhase.RECOVERY_REQUIRED) "Operación pendiente de revisión"
-                else "No se pudo consultar la tarjeta")
+            title = "No se pudo consultar la tarjeta")
         return
     }
     Row(

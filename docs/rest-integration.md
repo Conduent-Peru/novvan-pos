@@ -4,11 +4,12 @@ El cliente `PosRestClient` usa Retrofit, OkHttp y Kotlin Serialization. `pos.bas
 
 ## Rutas
 
-Son 18 rutas: seis de sesión, cinco de equipo y siete de tarjeta.
+Son 19 rutas: siete de sesión, cinco de equipo y siete de tarjeta.
 
 | Grupo | Método | Ruta relativa |
 | --- | --- | --- |
 | Sesión | POST | `api/WSLogin/POSLogin` |
+| Sesión | POST | `api/WSLogin/POSResolvePendingOpening` |
 | Sesión | POST | `api/WSLogin/POSLogoff` |
 | Sesión | POST | `api/WSLogin/POSGetListTicketService` |
 | Sesión | POST | `api/WSLogin/POSTicketService` |
@@ -33,9 +34,13 @@ El cliente acepta la raíz del servicio o la URL completa de `POSLogin`. Rechaza
 
 La apertura guarda un marcador antes del POST y conserva el token antes de habilitar el servicio. La recuperación verifica servidor, serial, agente, emplazamiento y servicio guardados. No adopta otro serial ni recupera un token desconocido.
 
+El marcador nuevo incluye `pOpeningAttemptId`, un UUID persistido antes de `POSLogin`. Al ingresar otro usuario, `POSResolvePendingOpening` valida sus credenciales y comprueba la serie y el intento en el mismo ambiente. El WS confirma con `estado_ws=0`, `sin_servicio_abierto=true` y los mismos valores de `pSerialCodePOS` y `pOpeningAttemptId`. Solo entonces se elimina el marcador. El usuario debe pulsar **Apertura de servicio** para iniciar una sesión nueva.
+
+La verificación requiere la tabla `POS_OPENING_ATTEMPT`. El WS conserva la resolución por intento para rechazar solicitudes que lleguen después de confirmarla. Si hay una reserva, un servicio abierto, una transacción local pendiente o falla la verificación, se conserva el marcador. Las aperturas guardadas por versiones anteriores carecen del identificador y requieren conciliación por soporte.
+
 Cada respuesta evalúa su campo de estado: `estado_login`, `estado_logoff`, `estado_ws` o `status_ws`. Los errores de login/logoff pueden utilizar `estado_ws`; los serializadores rechazan estados ausentes o contradictorios. Un HTTP 200 por sí solo no confirma una operación.
 
-El contrato actualizado incorpora rol, parámetros y descripción de errores. Consulta [los campos y diferencias del WS](ws-updated-contract.md) y [el aprovisionamiento del terminal](terminal-provisioning.md). Recovery con `-704`, `-705`, `-710` o sin token local imprime «SERVICIO INVÁLIDO» y devuelve al login tras conservar la evidencia pendiente. Login aplica el mismo flujo a un rechazo sin token o a un éxito sin token utilizable. Una falla de red mantiene la sesión recuperable o la apertura incierta.
+El contrato actualizado incorpora rol, parámetros y descripción de errores. Consulta [los campos y diferencias del WS](ws-updated-contract.md) y [el aprovisionamiento del terminal](terminal-provisioning.md). Recovery con `-704`, `-705`, `-710` o sin token en el registro local devuelve al login tras conservar la evidencia pendiente. Un rechazo de login o una recuperación inválida se informa en pantalla. Una falla de red mantiene la sesión recuperable o la apertura incierta.
 
 ### Parámetros de fase 2
 
@@ -99,6 +104,8 @@ La previsualización verifica emplazamiento, servicio, agente y apertura sin rev
 
 La consulta exige claves y metadatos completos del servidor, incluida la identidad de tarjeta y su `CardSALEID`. Un `GetCardInfo: -201` sin datos no crea una consulta válida ni un SALEID artificial.
 
+`NB_RETRY_CARD` llega en `POS_Params` del login y fija cuántas consultas adicionales `GetCardInfo` se hacen sólo ante `status_ws: -999` (0 si falta o es inválido; máximo 10). Se espera 1,2 segundos entre consultas para que el WS genere un `SALEID` distinto. Se reutilizan los datos ya leídos de la misma tarjeta. No se reenvía `LoadCard` ni `ReloadCard`.
+
 La confirmación explícita inicia un único POST financiero: `ReloadCard` para Recarga o `LoadCard` para Venta. Venta separa el saldo cargado del precio del soporte; el WS valida la activación. Los importes enviados están en céntimos y se mantienen dentro de los límites recibidos.
 
 Antes del POST se relee la misma tarjeta y se compara con la consulta. Antes de escribir se exige un `ID_TRX` entero positivo. Se valida el plan de acciones, se registra cada mutación y se verifica por lectura. Una respuesta perdida no provoca repetir el POST ni una escritura incierta.
@@ -115,9 +122,17 @@ El archivo mantiene el vínculo original con servidor, serial, servicio y huella
 
 ## Impresión y transporte
 
-Los tiquets financieros usan los datos de operaciones confirmadas o la declaración final del WS. El tiquet local «SERVICIO INVÁLIDO» registra una incidencia de acceso, sin importes ni credenciales y sin acreditar un cierre. El registro de impresión se cifra por separado y se guarda antes de invocar la impresora. Un resultado incierto de una operación financiera permite reimpresión explícita sin repetir la operación ni el cierre.
+Los tiquets usan los datos de una venta o recarga confirmada, o la declaración final del WS. El registro de impresión se cifra por separado y se guarda antes de invocar la impresora. Una impresión incierta de un tiquet confirmado permite reimpresión explícita sin repetir la operación ni el cierre.
 
 Las consultas y operaciones se serializan con el ciclo de sesión. El lector y la impresora comparten exclusión de hardware; no se suspenden ni sustituyen las credenciales durante una operación activa. Las pruebas de contrato y estado usan servidores locales y almacenamiento en memoria, sin acceder al ambiente real.
+
+## Reconexión automática
+
+Mientras Android permita ejecutar el proceso, la aplicación observa la red predeterminada incluso con la pantalla apagada. Sin red espera al sistema. Al recuperar o cambiar de red, o si Android deja de validar Internet, comprueba el WS con `GET api/RetailerMF/GetVersion`. Una red privada puede funcionar aunque Android no valide Internet. Un error de transporte con la red disponible inicia la comprobación tras 2 segundos.
+
+Cada consulta de versión tiene un límite de 5 segundos y requiere una lista con al menos un valor de texto no vacío. Si falla, espera 2, 4, 8 y luego 15 segundos entre intentos. Al volver al primer plano, la aplicación interrumpe la espera sin duplicar una consulta en curso. Un cambio de red o de ambiente cancela el intento anterior. Con el servicio disponible, se detienen los sondeos.
+
+Al volver al primer plano se verifica la sesión suspendida. Solo se actualizan las consultas fallidas. La reconexión no reenvía aperturas, cierres, ventas ni recargas. Si quedó un cobro por verificar, el operador conserva la opción de verificarlo con la misma tarjeta.
 
 ## Diferencias verificadas en la entrega de Bruno
 

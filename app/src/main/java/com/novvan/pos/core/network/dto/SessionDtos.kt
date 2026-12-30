@@ -12,7 +12,23 @@ class LoginRequest(
     val pSerialCodePOS: String,
     val pCodigoAgente: Int,
     val pClaveAgente: Int,
-    val pEmplazamientoPOS: Int,
+    val pOpeningAttemptId: String? = null,
+)
+
+@Serializable
+class ResolvePendingOpeningRequest(
+    val pSerialCodePOS: String,
+    val pOpeningAttemptId: String,
+    val pCodigoAgente: Int,
+    val pClaveAgente: Int,
+)
+
+@Serializable
+class ResolvePendingOpeningResponse(
+    val estado_ws: Int,
+    val pSerialCodePOS: String? = null,
+    val pOpeningAttemptId: String? = null,
+    val sin_servicio_abierto: Boolean? = null,
 )
 
 @Serializable(with = LoginResponseSerializer::class)

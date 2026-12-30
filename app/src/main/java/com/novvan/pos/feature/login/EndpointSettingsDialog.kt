@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -23,6 +25,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.novvan.pos.core.network.PosEnvironment
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 
 @Composable
 internal fun EndpointSettingsDialog(
@@ -30,12 +33,17 @@ internal fun EndpointSettingsDialog(
     availableEnvironments: Set<PosEnvironment>,
     onSave: suspend (PosEnvironment) -> String?,
     onDismiss: () -> Unit,
+    radioPermissionGranted: Boolean = false,
+    onEnableRadio: (() -> Unit)? = null,
+    onExport: (suspend () -> String)? = null,
 ) {
     var selected by remember(activeEnvironment) { mutableStateOf(activeEnvironment ?: PosEnvironment.PRODUCTION) }
     var error by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
+    var exporting by remember { mutableStateOf(false) }
+    var exportStatus by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    val canSave = !saving && selected != activeEnvironment && selected in availableEnvironments
+    val canSave = !saving && !exporting && selected != activeEnvironment && selected in availableEnvironments
     fun save() {
         if (saving || !canSave) return
         val environment = selected
@@ -47,13 +55,13 @@ internal fun EndpointSettingsDialog(
         }
     }
     fun cancel() {
-        if (!saving) onDismiss()
+        if (!saving && !exporting) onDismiss()
     }
     AlertDialog(
         onDismissRequest = ::cancel,
         title = { Text("Configuraciones del sistema") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Activo: ${activeEnvironment?.label ?: "Sin ambiente asignado"}")
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -67,7 +75,7 @@ internal fun EndpointSettingsDialog(
                             selected = if (testing) PosEnvironment.TESTING else PosEnvironment.PRODUCTION
                             error = null
                         },
-                        enabled = !saving && PosEnvironment.TESTING in availableEnvironments,
+                        enabled = !saving && !exporting && PosEnvironment.TESTING in availableEnvironments,
                         modifier = Modifier.semantics { contentDescription = "Usar Testing" },
                     )
                     Text(PosEnvironment.TESTING.label)
@@ -75,9 +83,42 @@ internal fun EndpointSettingsDialog(
                 (error ?: PosEnvironment.entries.firstOrNull { it !in availableEnvironments }?.let {
                     "${it.label} sin configurar."
                 })?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                if (onExport != null) {
+                    TextButton(
+                        onClick = {
+                            exporting = true
+                            exportStatus = null
+                            scope.launch {
+                                try {
+                                    exportStatus = "Guardado en ${onExport()}"
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    exportStatus = "No se pudo exportar el diagnóstico."
+                                } finally {
+                                    exporting = false
+                                }
+                            }
+                        },
+                        enabled = !saving && !exporting,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(if (exporting) "Exportando…" else "Exportar diagnóstico") }
+                    exportStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                }
+                if (onEnableRadio != null) {
+                    Text(
+                        if (radioPermissionGranted) "Registro de banda habilitado."
+                        else "Android requiere permiso de ubicación para consultar la banda móvil.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    if (!radioPermissionGranted) {
+                        TextButton(onClick = onEnableRadio, enabled = !saving && !exporting,
+                            modifier = Modifier.fillMaxWidth()) { Text("Habilitar registro de banda") }
+                    }
+                }
             }
         },
         confirmButton = { Button(onClick = ::save, enabled = canSave) { Text("Guardar") } },
-        dismissButton = { TextButton(onClick = ::cancel, enabled = !saving) { Text("Cancelar") } },
+        dismissButton = { TextButton(onClick = ::cancel, enabled = !saving && !exporting) { Text("Cancelar") } },
     )
 }

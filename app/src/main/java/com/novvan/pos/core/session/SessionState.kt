@@ -34,6 +34,7 @@ data class SessionParameters(
     val userButtonsEnabled: Boolean = false,
     val unauthorizedDeviceMessage: String? = null,
     val blockedDeviceMessage: String? = null,
+    val cardInfoRetryCount: Int = 0,
 ) {
     companion object {
         fun from(values: List<PosParameter>?, role: UserRole): SessionParameters {
@@ -64,6 +65,7 @@ data class SessionParameters(
                 userButtonsEnabled = enabled("USER_USE_BUTTONS", default = false),
                 unauthorizedDeviceMessage = value("ERR_EQUIPO_NOAUTH")?.takeIf { it.isNotBlank() },
                 blockedDeviceMessage = value("ERR_EQUIPO_BLOQ")?.takeIf { it.isNotBlank() },
+                cardInfoRetryCount = value("NB_RETRY_CARD")?.toIntOrNull()?.takeIf { it in 0..10 } ?: 0,
             )
         }
     }
@@ -89,7 +91,7 @@ data class ServiceLocation(
     val siteDescription: String? = null,
 )
 
-/** Local incident receipt; deliberately contains no token or credentials. */
+/** A durable invalidation. The receipt name is retained in the stored format for compatibility. */
 @Serializable
 data class InvalidServiceReceipt(
     val id: String,

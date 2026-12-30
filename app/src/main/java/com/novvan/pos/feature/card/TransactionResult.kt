@@ -1,5 +1,7 @@
 package com.novvan.pos.feature.card
 
+import com.novvan.pos.core.money.formatSoles
+import java.math.BigDecimal
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -177,7 +179,7 @@ internal fun AmountSummaryRow(label: String, value: String, scale: Float, total:
         )
         SkeletonSlot(loading) {
             Text(
-                if (loading) "S/ 0,00" else value, color = if (onLightSurface) NovvanNavy else Color.White,
+                if (loading) "S/ 0.00" else value, color = if (onLightSurface) NovvanNavy else Color.White,
                 style = MaterialTheme.typography.bodyLarge.copy(
                     fontSize = ((if (total) 28 else 24) * scale).sp,
                     lineHeight = ((if (total) 34 else 30) * scale).sp,
@@ -188,4 +190,4 @@ internal fun AmountSummaryRow(label: String, value: String, scale: Float, total:
     }
 }
 
-internal fun formatCardAmount(cents: Long): String = "S/ ${cents / 100},${(cents % 100).toString().padStart(2, '0')}"
+internal fun formatCardAmount(cents: Long): String = "S/ " + formatSoles(BigDecimal.valueOf(cents))

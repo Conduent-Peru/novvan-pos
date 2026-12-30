@@ -5,6 +5,9 @@ import kotlinx.serialization.Serializable
 internal const val RELOAD_UNAVAILABLE_MESSAGE =
     "No hay importe disponible para recargar esta tarjeta según el límite configurado."
 
+internal const val SALE_BALANCE_BLOCKED_MESSAGE =
+    "La tarjeta tiene saldo. Usa una tarjeta sin saldo para continuar."
+
 /** Scoped to SessionRepository's active-session mutex; never put this object in UI state. */
 class TransactionContext(
     val serverBaseUrl: String,
@@ -14,6 +17,7 @@ class TransactionContext(
     val maximumReloadAmountCent: Long? = null,
     private val operationGuard: () -> Unit = {},
     private val permissionGuard: (TransactionOperation?) -> Unit = {},
+    val cardInfoRetryCount: Int = 0,
 ) {
     /** Null means a standalone consulta; internal sale/reload reads use their operation permission. */
     fun requireOperationAllowed(operation: TransactionOperation? = null) {
@@ -96,6 +100,7 @@ data class CardSnapshot(
     val minReloadCent: Long,
     val maxReloadCent: Long,
     val saleSupportPriceCent: Long? = null,
+    val saleBlockedByBalance: Boolean = false,
 ) {
     val reloadAvailable: Boolean get() = maxReloadCent >= maxOf(1L, minReloadCent)
 }

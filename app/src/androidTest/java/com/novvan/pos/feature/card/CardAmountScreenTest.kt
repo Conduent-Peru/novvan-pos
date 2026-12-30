@@ -61,7 +61,7 @@ class CardAmountScreenTest {
             state.value = state.value.copy(phase = CardFlowPhase.CONFIRMABLE,
                 preflight = TransactionPreflight("stale", TransactionOperation.RELOAD, 100, 11450))
         }
-        compose.onNodeWithContentDescription("Confirmar recarga por S/ 1,00").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Confirmar recarga por S/ 1.00").assertIsNotEnabled()
     }
 
     @Test
@@ -100,11 +100,11 @@ class CardAmountScreenTest {
                 }
             }
         }
-        compose.onNodeWithText("Saldo inicial S/ 10,00").assertIsDisplayed()
+        compose.onNodeWithText("Saldo inicial S/ 10.00").assertIsDisplayed()
         compose.onNodeWithText("sin activar", substring = true, ignoreCase = true).assertDoesNotExist()
         compose.onNodeWithText("Ingresar monto").performScrollTo().assertIsEnabled().performClick()
         compose.onNodeWithText("S/ 1").performScrollTo().performClick()
-        compose.onNodeWithText("S/ 5,50").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("S/ 5.50").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Confirmar venta").performScrollTo().assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals(100L, prepared) }
     }
@@ -134,18 +134,18 @@ class CardAmountScreenTest {
         }
         assertAmountKeyboardOpened("Primera recarga en soles")
         compose.onNodeWithText("S/ 1").performScrollTo().performClick()
-        compose.onNodeWithText("S/ 5,50").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("S/ 5.50").performScrollTo().assertIsDisplayed()
         compose.onNodeWithContentDescription("Primera recarga en soles").performImeAction()
         compose.onNodeWithText("¿Confirmar venta?").assertIsDisplayed()
         compose.onNode(hasText("Saldo actual:", substring = true) and hasAnyAncestor(isDialog())).assertDoesNotExist()
         compose.onNode(hasText("Saldo total:", substring = true) and hasAnyAncestor(isDialog())).assertDoesNotExist()
-        compose.onNodeWithText("Primera recarga: S/ 1,00").assertIsDisplayed()
-        compose.onNodeWithText("Precio de tarjeta: S/ 4,50").assertIsDisplayed()
-        compose.onNodeWithText("Total a cobrar: S/ 5,50").assertIsDisplayed()
-        assertLargeConfirmationAmount("S/ 5,50")
-        compose.onNodeWithContentDescription("Confirmar venta por S/ 5,50").assertIsDisplayed().assertIsEnabled()
+        compose.onNodeWithText("Primera recarga: S/ 1.00").assertIsDisplayed()
+        compose.onNodeWithText("Precio de tarjeta: S/ 4.50").assertIsDisplayed()
+        compose.onNodeWithText("Total a cobrar: S/ 5.50").assertIsDisplayed()
+        assertLargeConfirmationAmount("S/ 5.50")
+        compose.onNodeWithContentDescription("Confirmar venta por S/ 5.50").assertIsDisplayed().assertIsEnabled()
         assertEquals(0, confirmations)
-        compose.onNode(hasText("S/ 5,50") and hasAnyAncestor(isDialog())).assertIsEnabled().performClick()
+        compose.onNode(hasText("S/ 5.50") and hasAnyAncestor(isDialog())).assertIsEnabled().performClick()
         compose.onNodeWithText("Venta exitosa").assertIsDisplayed()
         compose.onNodeWithText("Activación completada").assertDoesNotExist()
         compose.onNodeWithText("Saldo inicial").assertDoesNotExist()
@@ -187,13 +187,13 @@ class CardAmountScreenTest {
         compose.waitUntil(5_000) { !amountKeyboardVisible() }
         compose.onNode(hasText("Recarga:", substring = true) and hasAnyAncestor(isDialog()))
             .assertDoesNotExist()
-        compose.onNodeWithText("Saldo actual: S/ 12,34").assertIsDisplayed()
-        compose.onNodeWithText("Saldo total: S/ 14,34").assertIsDisplayed()
-        val amountButton = compose.onNode(hasText("S/ 2,00") and hasAnyAncestor(isDialog()))
+        compose.onNodeWithText("Saldo actual: S/ 12.34").assertIsDisplayed()
+        compose.onNodeWithText("Saldo total: S/ 14.34").assertIsDisplayed()
+        val amountButton = compose.onNode(hasText("S/ 2.00") and hasAnyAncestor(isDialog()))
         amountButton.assertIsEnabled().assertIsDisplayed()
 
-        assertLargeConfirmationAmount("S/ 2,00")
-        compose.onNodeWithContentDescription("Confirmar recarga por S/ 2,00").assertIsDisplayed().assertIsEnabled()
+        assertLargeConfirmationAmount("S/ 2.00")
+        compose.onNodeWithContentDescription("Confirmar recarga por S/ 2.00").assertIsDisplayed().assertIsEnabled()
         compose.runOnIdle { assertEquals(1, preparations); assertEquals(0, confirmations) }
 
         compose.onNode(hasText("Volver") and hasAnyAncestor(isDialog())).performClick()
@@ -233,14 +233,19 @@ class CardAmountScreenTest {
             snapshot = CardSnapshot("query", "123456", "••••3456", "Prueba", 1000, 10, 20000)))
         var retries = 0
         var charges = 0
+        val online = mutableStateOf(false)
         compose.setContent {
             NovvanPOSTheme {
                 CardAmountScreen(CardFlowOperation.RECHARGE, onBack = {}, state = state.value,
                     financialOperationsAllowed = false, onPrepare = { charges++ }, onConfirm = { charges++ },
+                    online = online.value,
                     onRecover = { retries++; state.value = state.value.copy(phase = CardFlowPhase.EXECUTING) })
             }
         }
         compose.onNodeWithText("Confirmar recarga").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("Recarga pendiente").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Verificar operación pendiente").performScrollTo().assertIsNotEnabled()
+        compose.runOnIdle { online.value = true }
         compose.onNodeWithText("Verificar operación pendiente").performScrollTo().assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals(1, retries); assertEquals(0, charges) }
         compose.onNodeWithText("Verificar operación pendiente").assertDoesNotExist()
@@ -276,7 +281,7 @@ class CardAmountScreenTest {
 
         field.performScrollTo().performTextReplacement("10,00")
         prepareButton.performScrollTo().assertIsEnabled().performClick()
-        compose.onNode(hasText(if (sale) "S/ 14,50" else "S/ 10,00") and hasAnyAncestor(isDialog()))
+        compose.onNode(hasText(if (sale) "S/ 14.50" else "S/ 10.00") and hasAnyAncestor(isDialog()))
             .assertIsDisplayed().assertIsEnabled()
         compose.runOnIdle { assertEquals(1, preparations) }
     }
@@ -314,7 +319,7 @@ class CardAmountScreenTest {
 
         compose.runOnIdle { allowed.value = true }
         compose.onNodeWithText(prepareLabel).assertIsEnabled().performClick()
-        val confirmLabel = if (sale) "S/ 5,50" else "S/ 1,00"
+        val confirmLabel = if (sale) "S/ 5.50" else "S/ 1.00"
         val confirmButton = compose.onNode(hasText(confirmLabel) and hasAnyAncestor(isDialog()))
         confirmButton.assertIsEnabled()
         compose.runOnIdle { allowed.value = false }
@@ -357,18 +362,18 @@ class CardAmountScreenTest {
         for (preset in listOf(1, 2, 5, 10)) {
             compose.onNodeWithText("S/ $preset").performScrollTo().performClick()
             amount.assert(
-                SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("$preset,00")),
+                SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("$preset.00")),
             )
             confirm.assertIsNotEnabled()
         }
 
-        amount.performScrollTo().performTextReplacement("7,25")
-        amount.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("7,25")))
+        amount.performScrollTo().performTextReplacement("1536,50")
+        amount.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("1,536.50")))
         confirm.assertIsNotEnabled()
 
         for (invalidAmount in listOf("7,256", "7.256")) {
             amount.performTextReplacement(invalidAmount)
-            amount.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("7,25")))
+            amount.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("1,536.50")))
             confirm.assertIsNotEnabled()
         }
     }

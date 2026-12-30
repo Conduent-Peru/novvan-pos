@@ -76,7 +76,6 @@ val posBaseUrl = providers.gradleProperty("posBaseUrl").orNull
     ?: localProperties.getProperty("pos.base.url", "")
 val posTestingBaseUrl = providers.gradleProperty("posTestingBaseUrl").orNull
     ?: localProperties.getProperty("pos.testing.base.url", "")
-val posSiteCode = localProperties.getProperty("pos.site.code", "").toIntOrNull() ?: 0
 val posDebugSerial = localProperties.getProperty("pos.debug.serial", "")
 val maintenanceKeyVerifier = localProperties.getProperty("pos.maintenance.master.verifier", "")
 val posSaleSupportPriceCent = (providers.gradleProperty("posSaleSupportPriceCent").orNull
@@ -120,14 +119,13 @@ android {
         applicationId = "com.novvan.pos"
         minSdk = 29
         targetSdk = 37
-        versionCode = 3
-        versionName = "1.0.2"
+        versionCode = 15
+        versionName = "1.0.14"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "POS_BASE_URL", buildConfigString(posBaseUrl))
         buildConfigField("String", "POS_TESTING_BASE_URL", buildConfigString(posTestingBaseUrl))
         buildConfigField("String", "POS_MAINTENANCE_KEY_VERIFIER", buildConfigString(maintenanceKeyVerifier))
-        buildConfigField("int", "POS_SITE_CODE", posSiteCode.toString())
         buildConfigField("int", "POS_SALE_SUPPORT_PRICE_CENT", posSaleSupportPriceCent.toString())
     }
 

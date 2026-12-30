@@ -191,7 +191,7 @@ class LoadingGeometryTest {
                 }
                 val tags = listOf("service-closed-summary", "service-closed-detail", "service-closed-ticket")
                 val before = tags.associateWith(::bounds)
-                compose.onAllNodesWithText("S/ 13,00", useUnmergedTree = true).assertCountEquals(0)
+                compose.onAllNodesWithText("S/ 13.00", useUnmergedTree = true).assertCountEquals(0)
                 for (printing in listOf(true, false)) {
                     compose.runOnIdle { state.value = state.value.copy(busy = printing, printing = printing, ticket = ticket) }
                     tags.forEach { assertSame("close $role/${rows.size} font $fontScale printing=$printing $it", before.getValue(it), bounds(it)) }

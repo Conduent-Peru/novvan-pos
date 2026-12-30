@@ -1,0 +1,172 @@
+[
+  {
+    "class": "com.novvan.pos.core.pax.PaxReceiptRendererTest",
+    "method": "updatedDbPreservesContentTypographyColumnsAndAmountEmphasisForAllKinds",
+    "paxOnly": true
+  },
+  {
+    "class": "com.novvan.pos.core.pax.PaxReceiptRendererTest",
+    "method": "paragraphRowLengthDoesNotChangeSharedFontSize",
+    "paxOnly": true
+  },
+  {
+    "class": "com.novvan.pos.core.pax.PaxReceiptRendererTest",
+    "method": "missingDbBlankBeforeFinalNotePreservesVisualParagraphGapWithoutDuplicatingExistingBlank",
+    "paxOnly": true
+  },
+  {
+    "class": "com.novvan.pos.core.pax.PaxReceiptRendererTest",
+    "method": "legacyStoredReprintStillNormalizesDateAndColonsWithoutFetchingTemplate",
+    "paxOnly": true
+  },
+  {
+    "class": "com.novvan.pos.core.pax.PaxReceiptRendererTest",
+    "method": "configuredFontScalesOuterSectionsWithoutDependingOnParagraphLength",
+    "paxOnly": true
+  },
+  {
+    "class": "com.novvan.pos.core.pax.PaxReceiptRendererTest",
+    "method": "unusuallyLongUnbrokenIdentifierFitsWithoutLosingCharacters",
+    "paxOnly": true
+  },
+  {
+    "class": "com.novvan.pos.core.pax.PaxReceiptRendererTest",
+    "method": "rendersMonochromeFullWidthPreviewsWithoutOuterBlankRows",
+    "paxOnly": true
+  },
+  {
+    "class": "com.novvan.pos.app.TruncatedOperationNavigationTest",
+    "method": "openingRechargeArchivesAnUncertainOperationWithoutRecoveryPromptsOrReplayingIt",
+    "paxOnly": false
+  },
+  {
+    "class": "com.novvan.pos.app.TruncatedOperationNavigationTest",
+    "method": "closingServiceArchivesUncertainOperationBeforeLogoffAndShowsClosedResult",
+    "paxOnly": false
+  },
+  {
+    "class": "com.novvan.pos.app.TruncatedOperationNavigationTest",
+    "method": "openingSaleArchivesAnUncertainRechargeWithoutAskingForRecovery",
+    "paxOnly": false
+  },
+  {
+    "class": "com.novvan.pos.app.ClosedSessionNavigationTest",
+    "method": "operatorCanNavigateFromToolsToTodaysDeclaration",
+    "paxOnly": false
+  },
+  {
+    "class": "com.novvan.pos.app.ClosedSessionNavigationTest",
+    "method": "currentServiceFromHistoryOpensPreviewWithoutClaimingAClosingOrAllowingPrint",
+    "paxOnly": false
+  },
+  {
+    "class": "com.novvan.pos.app.ClosedSessionNavigationTest",
+    "method": "closedRestoreShowsLoadingThenClosedResultWithoutShowingLogin",
+    "paxOnly": false
+  },
+  {
+    "class": "com.novvan.pos.app.ClosedSessionNavigationTest",
+    "method": "declarationFailureKeepsTheClosedResultAndRetryInsteadOfShowingLogin",
+    "paxOnly": false
+  },
+  {
+    "class": "com.novvan.pos.app.ClosedSessionNavigationTest",
+    "method": "ordinaryCloseShowsProcessingWithoutAnUncertainErrorUntilItsResponseArrives",
+    "paxOnly": false
+  },
+  {
+    "class": "com.novvan.pos.app.ClosedSessionNavigationTest",
+    "method": "returningWithoutClosingFromDialogAndPagePreservesTheActiveService",
+    "paxOnly": false
+  },
+  {
+    "class": "com.novvan.pos.app.CardRemovalNavigationTest",
+    "method": "rechargeRemovalReturnsToReaderAndDiscardsEnteredAmount",
+    "paxOnly": false
+  },
+  {
+    "class": "com.novvan.pos.app.CardRemovalNavigationTest",
+    "method": "saleRemovalReturnsToReaderAndDiscardsEnteredAmount",
+    "paxOnly": false
+  },
+  {
+    "class": "com.novvan.pos.feature.login.LockScreenNoticeTest",
+    "method": "backgroundConnectionFailureDoesNotShowRedNotice",
+    "paxOnly": false
+  },
+  {
+    "class": "com.novvan.pos.feature.login.LockScreenNoticeTest",
+    "method": "submittedPasswordErrorRemainsVisible",
+    "paxOnly": false
+  },
+  {
+    "class": "com.novvan.pos.feature.login.LockScreenNoticeTest",
+    "method": "nonTransientServiceProblemRemainsVisible",
+    "paxOnly": false
+  },
+  {
+    "class": "com.novvan.pos.feature.login.LockScreenNoticeTest",
+    "method": "otherScreenErrorsDoNotAppearOnLogin",
+    "paxOnly": false
+  },
+  {
+    "class": "com.novvan.pos.feature.login.LockScreenNoticeTest",
+    "method": "otherScreenErrorsDoNotAppearOnLock",
+    "paxOnly": false
+  },
+  {
+    "class": "com.novvan.pos.feature.card.CardAmountScreenTest",
+    "method": "rechargePresetsAndManualEditingKeepFinancialConfirmationDisabled",
+    "paxOnly": false
+  },
+  {
+    "class": "com.novvan.pos.feature.card.CardAmountScreenTest",
+    "method": "salePresetsAndManualEditingKeepFinancialConfirmationDisabled",
+    "paxOnly": false
+  },
+  {
+    "class": "com.novvan.pos.feature.card.CardAmountScreenTest",
+    "method": "demoFlagEnablesBothSaleScreensWithPriorBalance",
+    "paxOnly": false
+  },
+  {
+    "class": "com.novvan.pos.feature.card.CardAmountScreenTest",
+    "method": "saleReviewConfirmationAndResultKeepSupportOutsideCardBalance",
+    "paxOnly": false
+  },
+  {
+    "class": "com.novvan.pos.feature.home.ToolsPermissionsTest",
+    "method": "suspendedServiceCanExplicitlyReconnectWithoutAllowingFinancialActions",
+    "paxOnly": false
+  },
+  {
+    "class": "com.novvan.pos.feature.home.ToolsPermissionsTest",
+    "method": "operatorCanOpenTodaysServicesWithoutConfigurationAccess",
+    "paxOnly": false
+  },
+  {
+    "class": "com.novvan.pos.feature.home.ToolsPermissionsTest",
+    "method": "supervisorCanConsultHistoryWithoutConfigurationAccess",
+    "paxOnly": false
+  },
+  {
+    "class": "com.novvan.pos.feature.home.ToolsPermissionsTest",
+    "method": "maintenanceHasNoAddedConfigurationSectionAndLockDisablesHistory",
+    "paxOnly": false
+  },
+  {
+    "class": "com.novvan.pos.feature.home.ServiceHomeFontScaleTest",
+    "method": "defaultFontKeepsServiceInformationSeparated",
+    "paxOnly": false
+  },
+  {
+    "class": "com.novvan.pos.feature.home.ServiceHomeFontScaleTest",
+    "method": "enlargedFontKeepsServiceInformationSeparatedAndActionsReachable",
+    "paxOnly": false
+  },
+  {
+    "class": "com.novvan.pos.core.device.AndroidHomeAccessTest",
+    "method": "homeResolvesToAnotherLauncherAndRequiresMaintenanceAuthorization",
+    "paxOnly": false
+  }
+]

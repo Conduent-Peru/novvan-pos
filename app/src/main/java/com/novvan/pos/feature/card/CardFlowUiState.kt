@@ -31,10 +31,15 @@ data class CardFlowUiState(
     val isReading: Boolean get() = phase == CardFlowPhase.READING
     val busy: Boolean get() = printing || ticketPreview?.loading == true ||
         phase in setOf(CardFlowPhase.READING, CardFlowPhase.PREPARING, CardFlowPhase.EXECUTING)
+    val pendingTitle: String get() = when (operation) {
+        CardFlowOperation.RECHARGE -> "Recarga pendiente"
+        CardFlowOperation.SALE -> "Venta pendiente"
+        else -> "Operación pendiente"
+    }
     val pendingGuidance: String get() =
         if (canRetryRecovery) {
-            "La operación no quedó confirmada. Conserva la misma tarjeta y selecciona «Verificar operación pendiente». No repitas el cobro."
+            "Mantén la misma tarjeta. No repitas el cobro."
         } else {
-            "La operación quedó pendiente de confirmar. Revisa el saldo de la tarjeta antes de repetir el cobro."
+            "Revisa el saldo de la tarjeta. No repitas el cobro."
         }
 }

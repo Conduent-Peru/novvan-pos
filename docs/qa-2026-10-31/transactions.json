@@ -1,0 +1,71 @@
+{
+  "date": "2026-10-31",
+  "site": 500,
+  "service": 53,
+  "cardLastFour": "4450",
+  "initialBalanceCent": 45300,
+  "finalBalanceCent": 46000,
+  "operations": [
+    {
+      "operation": "RELOAD",
+      "amountCent": 100,
+      "beforeCent": 45300,
+      "afterCent": 45400,
+      "id": "1365502",
+      "printed": true
+    },
+    {
+      "operation": "RELOAD",
+      "amountCent": 100,
+      "beforeCent": 45400,
+      "afterCent": 45500,
+      "id": "1365504",
+      "printed": true,
+      "doubleTapConfirmed": true
+    },
+    {
+      "operation": "SALE",
+      "amountCent": 100,
+      "supportCent": 450,
+      "cashTotalCent": 550,
+      "beforeCent": 45500,
+      "afterCent": 45600,
+      "id": "1365506",
+      "printed": true
+    },
+    {
+      "operation": "RELOAD",
+      "amountCent": 100,
+      "beforeCent": 45600,
+      "afterCent": 45700,
+      "id": "1365508",
+      "printed": true
+    },
+    {
+      "operation": "RELOAD",
+      "amountCent": 100,
+      "beforeCent": 45700,
+      "afterCent": 45800,
+      "id": "1365510",
+      "printed": true
+    },
+    {
+      "operation": "RELOAD",
+      "amountCent": 100,
+      "beforeCent": 45800,
+      "afterCent": 45900,
+      "id": "1365512",
+      "printed": true
+    },
+    {
+      "operation": "SALE",
+      "amountCent": 100,
+      "supportCent": 450,
+      "cashTotalCent": 550,
+      "beforeCent": 45900,
+      "afterCent": 46000,
+      "id": "1365514",
+      "printed": true
+    }
+  ]
+}

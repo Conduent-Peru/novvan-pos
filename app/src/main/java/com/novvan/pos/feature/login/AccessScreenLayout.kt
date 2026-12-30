@@ -5,6 +5,8 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
@@ -15,6 +17,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
@@ -33,6 +36,7 @@ internal fun AccessScreenLayout(
     resetScrollKey: Any? = Unit,
     dismissalFocus: FocusRequester? = null,
     errorMessage: String? = null,
+    footer: String? = null,
     content: @Composable () -> Unit,
 ) {
     val logoOpacity = if (startupLogoOnly) rememberSkeletonOpacity() else null
@@ -75,6 +79,14 @@ internal fun AccessScreenLayout(
                     form.placeRelative(0, targetTop + logo.height)
                 }
             }
+        }
+        if (footer != null && WindowInsets.ime.getBottom(LocalDensity.current) == 0) {
+            Text(
+                footer,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 24.dp, vertical = 16.dp),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         TopNoticeBanner(errorMessage, Modifier.align(Alignment.TopCenter), NoticeTone.ERROR)
     }

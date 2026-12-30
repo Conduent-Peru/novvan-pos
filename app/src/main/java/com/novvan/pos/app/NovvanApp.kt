@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.novvan.pos.core.network.ConnectionStatus
 import com.novvan.pos.core.session.SessionStatus
 import com.novvan.pos.core.transaction.TransactionOperation
 import com.novvan.pos.feature.card.*
@@ -23,19 +24,21 @@ import com.novvan.pos.ui.components.ContextNotice
 import com.novvan.pos.ui.components.NovvanLoadingOverlay
 import com.novvan.pos.ui.components.SkeletonContent
 import com.novvan.pos.ui.components.SystemStatusBanner
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
 
 private enum class StatusNotice { CONNECTION, BATTERY }
+private const val RECONNECT_INTERVAL_MS = 5_000L
 
 @Composable
 fun NovvanApp(
     session: SessionViewModel,
     cards: CardFlowViewModel,
     batteryState: StateFlow<BatterySnapshot>? = null,
-    connectionUnavailable: Boolean = false,
-    probeConnection: suspend () -> Boolean = { true },
+    connection: ConnectionStatus = ConnectionStatus.ONLINE,
+    checkConnectionOnLock: () -> Unit = {},
 ) {
     val rawState by session.state.collectAsStateWithLifecycle()
     val state = if (rawState.connectionError) rawState.copy(error = null) else rawState
@@ -48,22 +51,40 @@ fun NovvanApp(
     val reloadAllowed = state.session.canReloadCards
     val saleAllowed = state.session.canSellCards
     val consultationAllowed = state.session.canConsultCards
-    val financialOperationsAllowed = !batteryDecision.operationsBlocked
+    val online = connection == ConnectionStatus.ONLINE
+    val financialOperationsAllowed = online && !batteryDecision.operationsBlocked
     var destination by rememberSaveable { mutableStateOf(Destination.SERVICE) }
     var historyParent by rememberSaveable { mutableStateOf(Destination.SERVICE) }
     var historySelection by rememberSaveable { mutableStateOf<Int?>(null) }
     val active = state.session.status == SessionStatus.ACTIVE && !state.session.isLocked
     val shownDestination = AppNavigation.resolve(destination, state.session)
     val cardOperation = AppNavigation.cardOperation(shownDestination)
-    val scope = rememberCoroutineScope()
-    var probingConnection by remember { mutableStateOf(false) }
-    val connectionProblem = state.endpointConfigured && (
-        connectionUnavailable || rawState.connectionError || cardState.connectionError ||
-            state.session.transientNotice || state.session.status == SessionStatus.SUSPENDED
-        )
+    var foreground by remember { mutableStateOf(false) }
+    val accessScreen = !state.endpointConfigured || state.session.status in setOf(SessionStatus.SIGNED_OUT, SessionStatus.OPENING_UNCERTAIN)
+    val processingClose = state.closingService
+    val recoveringService = state.restoringSession || !state.session.isLocked && !accessScreen && !processingClose &&
+        state.session.status in setOf(SessionStatus.LOADING, SessionStatus.BLOCKED, SessionStatus.CLOSING_UNCERTAIN)
+    var previousConnectionProblem by rememberSaveable { mutableStateOf(false) }
+    val suspended = state.session.status == SessionStatus.SUSPENDED
+    val reconnectSuspended = suspended && !state.session.isLocked
+    val needsRecovery = rawState.connectionError || cardState.connectionError ||
+        state.session.transientNotice && !(suspended && state.session.isLocked) ||
+        recoveringService && state.busy && previousConnectionProblem
+    val connectionProblem = state.endpointConfigured && (!online || needsRecovery)
+    var noticeVisible by remember { mutableStateOf(false) }
+    var connectionDismissed by remember(connectionProblem, connection) { mutableStateOf(false) }
+    LaunchedEffect(connectionDismissed) {
+        if (connectionDismissed) {
+            delay(30_000)
+            connectionDismissed = false
+        }
+    }
+    LaunchedEffect(connectionProblem) {
+        if (connectionProblem) delay(3_000) // Skip brief Wi-Fi/mobile handovers and transient probes.
+        noticeVisible = connectionProblem
+    }
     val batterySeverity = if (batteryDecision.operationsBlocked) 2 else if (batteryDecision.lowBattery) 1 else 0
     var previousBatterySeverity by rememberSaveable { mutableIntStateOf(0) }
-    var previousConnectionProblem by rememberSaveable { mutableStateOf(false) }
     var batteryAcknowledged by rememberSaveable { mutableStateOf(false) }
     var latestNotice by rememberSaveable { mutableStateOf(StatusNotice.CONNECTION) }
     LaunchedEffect(batterySeverity) {
@@ -76,52 +97,68 @@ fun NovvanApp(
         previousConnectionProblem = connectionProblem
     }
     val batteryPending = batterySeverity > 0 && !batteryAcknowledged
-    val showConnection = connectionProblem && (!batteryPending || latestNotice == StatusNotice.CONNECTION || probingConnection)
+    val showConnection = connectionProblem && noticeVisible && !connectionDismissed &&
+        (!batteryPending || latestNotice == StatusNotice.CONNECTION)
     val showBattery = batteryPending && !showConnection
-    val accessScreen = !state.endpointConfigured || state.session.status in setOf(SessionStatus.SIGNED_OUT, SessionStatus.OPENING_UNCERTAIN)
-    val processingClose = state.closingService
-    val recoveringService = state.restoringSession || !state.session.isLocked && !accessScreen && !processingClose &&
-        state.session.status in setOf(SessionStatus.LOADING, SessionStatus.BLOCKED, SessionStatus.CLOSING_UNCERTAIN)
+    val recoveryDetail = (state.session.visibleNotice ?: state.error).takeIf { recoveringService && !connectionProblem }
     val showRecoveryNotice = recoveringService && !state.startupLoading && !showConnection && !showBattery &&
-        (state.session.visibleNotice != null || state.error != null)
-    val recoveryInset = if (showConnection || showBattery || showRecoveryNotice) Modifier.padding(top = 48.dp) else Modifier
+        recoveryDetail != null
+    val recoveryInset = when {
+        showConnection -> Modifier.padding(top = 40.dp)
+        showBattery || showRecoveryNotice -> Modifier.padding(top = 48.dp)
+        else -> Modifier
+    }
 
-    fun retryConnection() {
-        if (probingConnection || session.state.value.busy || cards.state.value.busy) return
-        when (session.state.value.session.status) {
-            SessionStatus.SUSPENDED -> { session.checkConnection(); return }
-            SessionStatus.BLOCKED, SessionStatus.CLOSING_UNCERTAIN, SessionStatus.LOADING -> { session.recover(); return }
-            else -> Unit
-        }
-        probingConnection = true
-        scope.launch {
-            try {
-                if (!probeConnection()) return@launch
-                val current = session.state.value
-                if (current.busy || cards.state.value.busy) return@launch
+    // Resume failed reads only. Never resubmit a login, close, sale, reload or pending payment.
+    fun refreshAfterOutage() {
+        val current = session.state.value
+        if (current.busy || cards.state.value.busy) return
+        when (current.session.status) {
+            SessionStatus.SUSPENDED -> if (current.session.isLocked) session.clearConnectionError() else session.checkConnection()
+            SessionStatus.BLOCKED, SessionStatus.CLOSING_UNCERTAIN, SessionStatus.LOADING -> {
+                if (current.connectionError || current.session.transientNotice) session.recover()
+            }
+            else -> {
                 session.clearConnectionError()
-                when (current.session.status) {
-                    SessionStatus.ACTIVE -> if (!current.session.isLocked) {
-                        // Refresh queries only. A pending payment always uses its explicit recovery control.
-                        when (AppNavigation.resolve(destination, current.session)) {
-                            Destination.TOOLS -> session.loadToolsStats()
-                            Destination.HISTORY -> session.loadHistory()
-                            Destination.HISTORY_TICKET -> historySelection?.let(session::loadHistoryTicket)
-                            Destination.ACTIVE_SERVICE_TICKET -> session.loadActiveServiceTicket()
-                            Destination.CONFIRM_CLOSE -> session.loadClosePreview()
-                            else -> cards.onConnectionRestored()
-                        }
+                if (current.session.status == SessionStatus.ACTIVE && !current.session.isLocked) {
+                    cards.onConnectionRestored()
+                    if (current.connectionError) when (AppNavigation.resolve(destination, current.session)) {
+                        Destination.TOOLS -> session.loadToolsStats()
+                        Destination.HISTORY -> session.loadHistory()
+                        Destination.HISTORY_TICKET -> historySelection?.let(session::loadHistoryTicket)
+                        Destination.ACTIVE_SERVICE_TICKET -> session.loadActiveServiceTicket()
+                        Destination.CONFIRM_CLOSE -> session.loadClosePreview()
+                        else -> Unit
                     }
-                    SessionStatus.CLOSED -> if (current.connectionError && current.ticket == null) {
-                        session.loadCurrentTicket()
-                    }
-                    else -> Unit
+                } else if (current.session.status == SessionStatus.CLOSED && current.connectionError && current.ticket == null) {
+                    session.loadCurrentTicket()
                 }
-            } finally {
-                probingConnection = false
             }
         }
     }
+
+    LifecycleStartEffect(Unit) {
+        foreground = true
+        onStopOrDispose { foreground = false }
+    }
+    LaunchedEffect(foreground, state.session.isLocked) {
+        if (foreground && state.session.isLocked) checkConnectionOnLock()
+    }
+    val refresh by rememberUpdatedState(::refreshAfterOutage)
+    var awaitingNetwork by remember { mutableStateOf(false) }
+    LaunchedEffect(foreground, online, needsRecovery) {
+        if (!online) awaitingNetwork = true
+        if (!foreground || !online) return@LaunchedEffect
+        val restored = awaitingNetwork
+        awaitingNetwork = false
+        if (!needsRecovery) return@LaunchedEffect
+        if (!restored) delay(RECONNECT_INTERVAL_MS)
+        while (isActive) {
+            refresh()
+            delay(RECONNECT_INTERVAL_MS)
+        }
+    }
+
     fun goHome() {
         if (cardState.printing || cardState.phase in setOf(CardFlowPhase.PREPARING, CardFlowPhase.EXECUTING)) return
         cards.cancel(); destination = Destination.SERVICE
@@ -164,7 +201,9 @@ fun NovvanApp(
         if (shownDestination != destination) destination = shownDestination
     }
     LaunchedEffect(cardState.phase, cardState.snapshot?.snapshotId) {
-        if (cardState.snapshot == null && cardState.phase in setOf(CardFlowPhase.WAITING, CardFlowPhase.READING, CardFlowPhase.ERROR, CardFlowPhase.RECOVERY_REQUIRED)) {
+        if (destination == Destination.SALE_AMOUNT && cardState.snapshot?.saleBlockedByBalance == true) {
+            destination = Destination.SALE
+        } else if (cardState.snapshot == null && cardState.phase in setOf(CardFlowPhase.WAITING, CardFlowPhase.READING, CardFlowPhase.ERROR, CardFlowPhase.RECOVERY_REQUIRED)) {
             destination = when (destination) {
                 Destination.RECHARGE_AMOUNT -> Destination.RECHARGE
                 Destination.SALE_AMOUNT -> Destination.SALE
@@ -197,6 +236,13 @@ fun NovvanApp(
         }
     }
     Surface(Modifier.fillMaxSize()) {
+      // The connection banner can receive touches over the first recovery corner.
+      // Observe the gesture from the common parent of both the banner and screen.
+      RecoveryMaintenanceAccess(
+          enabled = recoveringService && !state.startupLoading,
+          serviceResumed = active && !recoveringService,
+          modifier = Modifier.fillMaxSize(),
+      ) {
         NovvanLoadingOverlay(
             loading = loadingPresentation == LoadingPresentation.SPLASH, message = "Preparando tu terminal…",
             splash = {
@@ -211,16 +257,18 @@ fun NovvanApp(
               } }) {
             // Input screens handle IME padding themselves; readers must use the full screen.
             Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.exclude(WindowInsets.ime))) {
-                if (state.restoringSession) {
-                    // Never expose a previous service during startup or a manual restoration.
-                    if (state.startupLoading) Box(Modifier.fillMaxSize()) else RecoveryScreen(state, session::recover, recoveryInset)
+                if (recoveringService) {
+                    if (state.startupLoading) Box(Modifier.fillMaxSize()) else RecoveryScreen(
+                        state, session::recover, recoveryInset, detail = recoveryDetail.takeUnless { state.busy },
+                        automatic = connectionProblem,
+                    )
                 } else if (state.session.isLocked) {
                     LockScreen(state, session::unlock, startupProgress = { startupLogoProgress.value })
                 } else if (accessScreen) {
-                    LoginScreen(state, session::login, startupProgress = { startupLogoProgress.value })
+                    LoginScreen(state, session::login, startupProgress = { startupLogoProgress.value }, online = online)
                 } else {
                     Column(Modifier.fillMaxSize()) {
-                        val notices = if (recoveringService) emptyList() else listOfNotNull(
+                        val notices = listOfNotNull(
                             state.session.visibleNotice.takeUnless { processingClose }, visibleError,
                         ).distinct()
                         notices.forEach { message ->
@@ -240,13 +288,17 @@ fun NovvanApp(
                                     onBack = ::back,
                                     onAmount = {
                                         if (shownDestination == Destination.RECHARGE) destination = Destination.RECHARGE_AMOUNT
-                                        else if (shownDestination == Destination.SALE) destination = Destination.SALE_AMOUNT
+                                        else if (shownDestination == Destination.SALE &&
+                                            cards.state.value.snapshot?.saleBlockedByBalance == false) {
+                                            destination = Destination.SALE_AMOUNT
+                                        }
                                     },
                                     onReprint = cards::reprint,
                                     onRecover = cards::retryRecovery,
                                     onPreview = cards::openTicketPreview,
                                     onDismissPreview = cards::dismissTicketPreview,
                                     onFinished = ::goHome,
+                                    online = online,
                                 )
                                 Destination.RECHARGE_AMOUNT, Destination.SALE_AMOUNT -> CardAmountScreen(
                                     operation = checkNotNull(cardOperation),
@@ -260,6 +312,7 @@ fun NovvanApp(
                                     onRecover = cards::retryRecovery,
                                     onPreview = cards::openTicketPreview,
                                     onDismissPreview = cards::dismissTicketPreview,
+                                    online = online,
                                     financialOperationsAllowed = financialOperationsAllowed &&
                                         if (cardOperation == CardFlowOperation.RECHARGE) reloadAllowed else saleAllowed,
                                 )
@@ -274,7 +327,7 @@ fun NovvanApp(
                                 Destination.CONFIRM_CLOSE -> ConfirmCloseScreen(
                                     state, onBack = ::goHome,
                                     onConfirm = session::closeService,
-                                    onRefresh = session::loadClosePreview,
+                                    onRefresh = session::loadClosePreview, online = online,
                                 )
                                 Destination.HISTORY -> ServiceHistoryScreen(
                                     state, onBack = ::back, onSelect = {
@@ -310,26 +363,20 @@ fun NovvanApp(
                                         onConsult = { openCards(CardFlowOperation.CONSULTATION) },
                                     )
                                     SessionStatus.CLOSED -> Unit // Rendered above, including the pending close.
-                                    SessionStatus.SIGNED_OUT, SessionStatus.OPENING_UNCERTAIN -> LoginScreen(state, session::login, startupProgress = { startupLogoProgress.value })
-                                    SessionStatus.LOADING -> if (state.busy) {
-                                        Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
-                                            Text("Restaurando servicio…", style = MaterialTheme.typography.bodyLarge)
-                                        }
-                                    } else RecoveryScreen(state, session::recover, recoveryInset)
-                                    SessionStatus.CLOSING_UNCERTAIN, SessionStatus.BLOCKED ->
-                                        RecoveryScreen(state, session::recover, recoveryInset)
+                                    SessionStatus.SIGNED_OUT, SessionStatus.OPENING_UNCERTAIN -> LoginScreen(
+                                        state, session::login, startupProgress = { startupLogoProgress.value },
+                                        online = online,
+                                    )
+                                    SessionStatus.LOADING, SessionStatus.CLOSING_UNCERTAIN, SessionStatus.BLOCKED -> Unit
                                 }
                             }
                         }
                     }
                 }
-                if (showConnection) {
-                    SystemStatusBanner(
-                        message = if (probingConnection || state.busy) "Verificando conexión…" else "Verifica tu conexión",
-                        action = "Reintentar", onAction = ::retryConnection,
-                        modifier = Modifier.align(Alignment.TopCenter),
-                        enabled = !probingConnection && !state.busy && !cardState.busy, connection = true,
-                    )
+                if (reconnectSuspended && !connectionProblem && !showBattery) {
+                    SystemStatusBanner("Servicio por verificar", "Reintentar", onAction = session::checkConnection,
+                        modifier = Modifier.align(Alignment.TopCenter), enabled = !state.busy,
+                        tag = "service-recovery-banner")
                 } else if (showBattery) {
                     SystemStatusBanner("Batería baja (${battery.levelPercent} %)", "OK",
                         onAction = { batteryAcknowledged = true }, modifier = Modifier.align(Alignment.TopCenter))
@@ -341,5 +388,17 @@ fun NovvanApp(
             }
           }
         }
+        // Keep the real network notice visible while the login or startup content is hidden.
+        if (showConnection) {
+            SystemStatusBanner(
+                message = if (connection == ConnectionStatus.OFFLINE) "Sin red. Esperando conexión…"
+                    else "Reconectando…",
+                modifier = Modifier.align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
+                connection = true,
+                onDismiss = { connectionDismissed = true },
+            )
+        }
+      }
     }
 }

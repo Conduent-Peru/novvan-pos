@@ -1,6 +1,8 @@
 package com.novvan.pos.core.session.storage
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import com.novvan.pos.core.session.UserRole
 import com.novvan.pos.core.session.SessionParameters
 import com.novvan.pos.core.session.InvalidServiceReceipt
@@ -11,6 +13,7 @@ enum class SessionPhase { OPENING, ACTIVE, CLOSING, CLOSED }
 
 /** Durable recovery information. Passwords must never be added to this record. */
 @Serializable
+@OptIn(ExperimentalSerializationApi::class)
 class SessionRecord(
     val serialNumber: String,
     val agentCode: Int,
@@ -30,6 +33,7 @@ class SessionRecord(
     val unlockAllowedAt: Long = 0,
     val invalidServiceReceipt: InvalidServiceReceipt? = null,
     val location: ServiceLocation? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val openingAttemptId: String? = null,
 ) {
     // Deliberately avoid a data class: generated toString() would expose the token.
     override fun toString(): String = "SessionRecord(phase=$phase)"
@@ -53,6 +57,7 @@ class SessionRecord(
         unlockAllowedAt: Long = this.unlockAllowedAt,
         invalidServiceReceipt: InvalidServiceReceipt? = this.invalidServiceReceipt,
         location: ServiceLocation? = this.location,
+        openingAttemptId: String? = this.openingAttemptId,
     ): SessionRecord = SessionRecord(
         serialNumber = serialNumber,
         agentCode = agentCode,
@@ -72,5 +77,6 @@ class SessionRecord(
         unlockAllowedAt = unlockAllowedAt,
         invalidServiceReceipt = invalidServiceReceipt,
         location = location,
+        openingAttemptId = openingAttemptId,
     )
 }

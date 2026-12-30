@@ -36,10 +36,11 @@ import com.novvan.pos.ui.components.RestrictedVolumePopup
 
 /** Figma 42:315. Unknown totals are never replaced with prototype sample values. */
 @Composable
-fun ConfirmCloseScreen(state: SessionUiState, onBack: () -> Unit, onConfirm: () -> Unit, onRefresh: () -> Unit = {}) {
+fun ConfirmCloseScreen(state: SessionUiState, onBack: () -> Unit, onConfirm: () -> Unit, onRefresh: () -> Unit = {},
+    online: Boolean = true) {
     val preview = state.closePreview?.takeIf { it.preview && it.number.toLong() == state.session.service?.serviceNumber }
     val maintenance = state.session.userRole == UserRole.MAINTENANCE
-    val canClose = !state.busy && state.session.status == SessionStatus.ACTIVE && preview != null
+    val canClose = online && !state.busy && state.session.status == SessionStatus.ACTIVE && preview != null
     var showConfirmation by rememberSaveable(state.session.service?.serviceNumber) { mutableStateOf(false) }
     Box(Modifier.fillMaxSize().background(Color(0xFFF7FBFC)), contentAlignment = Alignment.TopCenter) {
         BoxWithConstraints(Modifier.widthIn(max = 412.dp).fillMaxWidth()) {

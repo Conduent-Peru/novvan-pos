@@ -57,9 +57,13 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.novvan.pos.ui.theme.NovvanBorder
@@ -67,6 +71,7 @@ import com.novvan.pos.ui.theme.NovvanNavy
 import com.novvan.pos.ui.theme.NovvanSecondaryText
 import com.novvan.pos.ui.theme.NovvanTurquoise
 import com.novvan.pos.core.transaction.TransactionOperation
+import com.novvan.pos.core.money.groupIntegerDigits
 import kotlinx.coroutines.delay
 
 @Composable
@@ -83,6 +88,7 @@ fun CardAmountScreen(
     onRecover: () -> Unit = {},
     onPreview: () -> Unit = {},
     onDismissPreview: () -> Unit = {},
+    online: Boolean = true,
 ) {
     val snapshot = state.snapshot
     var amount by rememberSaveable(operation, snapshot?.snapshotId) { mutableStateOf("") }
@@ -100,7 +106,9 @@ fun CardAmountScreen(
     val pending = state.phase == CardFlowPhase.RECOVERY_REQUIRED
     val completed = state.phase == CardFlowPhase.SUCCESS && state.receipt != null
     val reloadBlocked = snapshot?.reloadAvailable == false
-    val canEdit = !reloadBlocked && !state.busy && !pending && !completed && state.phase != CardFlowPhase.CONFIRMABLE
+    val saleBlocked = sale && snapshot?.saleBlockedByBalance == true
+    val canEdit = !reloadBlocked && !saleBlocked && !state.busy && !pending && !completed &&
+        state.phase != CardFlowPhase.CONFIRMABLE
     val windowInfo = LocalWindowInfo.current
     var initialKeyboardRequested by remember(operation, snapshot?.snapshotId) { mutableStateOf(false) }
     var keyboardOpening by remember(operation, snapshot?.snapshotId) { mutableStateOf(false) }
@@ -221,6 +229,7 @@ fun CardAmountScreen(
                                         contentDescription = if (sale) "Primera recarga en soles" else "Importe en soles"
                                     },
                                 singleLine = true,
+                                visualTransformation = SolesInputTransformation,
                                 cursorBrush = SolidColor(NovvanTurquoise),
                                 textStyle = MaterialTheme.typography.headlineMedium.copy(
                                     color = NovvanNavy, fontSize = (60 * scale).sp,
@@ -241,7 +250,7 @@ fun CardAmountScreen(
                                         )
                                         Box(Modifier.weight(1f)) {
                                             if (amount.isEmpty()) Text(
-                                                "0,00", color = NovvanSecondaryText,
+                                                "0.00", color = NovvanSecondaryText,
                                                 style = MaterialTheme.typography.headlineMedium.copy(
                                                     fontSize = (60 * scale).sp, lineHeight = (72 * scale).sp,
                                                     fontWeight = FontWeight.SemiBold,
@@ -355,14 +364,18 @@ fun CardAmountScreen(
                         ),
                     )
                 }
-                if (state.phase in setOf(CardFlowPhase.ERROR, CardFlowPhase.RECOVERY_REQUIRED)) {
+                if (pending) {
                     ContextNotice(
-                        message = state.message ?: if (pending) state.pendingGuidance
-                            else "La operación no se pudo completar.",
-                        title = if (state.phase == CardFlowPhase.RECOVERY_REQUIRED) "Operación pendiente de revisión"
-                            else "No se pudo completar la operación",
+                        message = state.message ?: state.pendingGuidance,
+                        title = state.pendingTitle,
+                        tone = NoticeTone.INFORMATION,
                     )
-                } else Text(
+                } else if (state.phase == CardFlowPhase.ERROR && !state.connectionError) {
+                    ContextNotice(
+                        message = state.message ?: "La operación no se pudo completar.",
+                        title = "No se pudo completar la operación",
+                    )
+                } else if (!state.connectionError) Text(
                     state.message ?: when {
                         sale && supportPrice == null -> "El precio del soporte no está configurado."
                         state.phase == CardFlowPhase.EXECUTING -> "Mantén la tarjeta en el lector hasta que termine la operación."
@@ -375,7 +388,7 @@ fun CardAmountScreen(
                     ),
                 )
                 if (state.canRetryRecovery && state.phase == CardFlowPhase.RECOVERY_REQUIRED) {
-                    Button(onClick = onRecover, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
+                    Button(onClick = onRecover, enabled = online && !state.busy, modifier = Modifier.fillMaxWidth()) {
                         Text("Verificar operación pendiente")
                     }
                 }
@@ -415,7 +428,7 @@ fun CardAmountScreen(
                     formattedAmount = formatCardAmount(if (sale) preflight.totalCobradoCent else preflight.amountCent),
                     actionDescription = if (sale) "Confirmar venta por ${formatCardAmount(preflight.totalCobradoCent)}"
                         else "Confirmar recarga por ${formatCardAmount(preflight.amountCent)}",
-                    enabled = financialOperationsAllowed && !reloadBlocked && !state.busy &&
+                    enabled = financialOperationsAllowed && !reloadBlocked && !saleBlocked && !state.busy &&
                         supportPrice != null && snapshot != null,
                     onConfirm = onConfirm,
                 )
@@ -428,6 +441,24 @@ fun CardAmountScreen(
 }
 
 private val AMOUNT_INPUT = Regex("[0-9]{0,7}([.,][0-9]{0,2})?")
+
+private val SolesInputTransformation = VisualTransformation { input ->
+    // The field keeps its ungrouped value so either decimal key works and cents parse as before.
+    val value = input.text.replace(',', '.')
+    val integer = value.substringBefore('.')
+    val formatted = groupIntegerDigits(integer) + value.drop(integer.length)
+    val offsets = IntArray(value.length + 1)
+    var original = 0
+    formatted.forEachIndexed { index, char ->
+        if (char != ',') offsets[original++] = index
+    }
+    offsets[original] = formatted.length
+    TransformedText(AnnotatedString(formatted), object : OffsetMapping {
+        override fun originalToTransformed(offset: Int): Int = offsets[offset]
+        override fun transformedToOriginal(offset: Int): Int =
+            offset - formatted.take(offset).count { it == ',' }
+    })
+}
 
 private fun parseEnteredAmount(value: String): Long? {
     if (value.isEmpty() || value == ",") return null

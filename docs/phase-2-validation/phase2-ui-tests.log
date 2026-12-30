@@ -1,0 +1,15 @@
+
+com.novvan.pos.app.TruncatedOperationNavigationTest:...
+com.novvan.pos.feature.card.CardAmountScreenTest:......
+com.novvan.pos.feature.home.MaintenanceServiceScreensTest:..
+com.novvan.pos.feature.home.ToolsPermissionsTest:.....
+com.novvan.pos.app.CardRemovalNavigationTest:..
+com.novvan.pos.core.battery.AndroidBatteryMonitorTest:..
+com.novvan.pos.app.ClosedSessionNavigationTest:......
+com.novvan.pos.feature.home.ServiceHomeFontScaleTest:..
+
+Time: 172.171
+
+OK (28 tests)
+
+

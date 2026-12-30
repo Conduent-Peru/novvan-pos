@@ -1,0 +1,52 @@
+{
+  "unit": [
+    {
+      "variant": "StandardDebug",
+      "tests": 313,
+      "failures": 0,
+      "errors": 0
+    },
+    {
+      "variant": "PaxDebug",
+      "tests": 313,
+      "failures": 0,
+      "errors": 0
+    }
+  ],
+  "lint": [
+    {
+      "variant": "standardDebug",
+      "errors": 0,
+      "warnings": 25
+    },
+    {
+      "variant": "paxDebug",
+      "errors": 0,
+      "warnings": 26
+    },
+    {
+      "variant": "paxRelease",
+      "errors": 0,
+      "warnings": 26
+    }
+  ],
+  "apks": [
+    {
+      "path": "app/build/outputs/apk/standard/debug/app-standard-debug.apk",
+      "bytes": 31336991,
+      "sha256": "80324EC0A8DC50CF8220A52EB202932575DCC2CC8641AAA5665D0448BC285359"
+    },
+    {
+      "path": "app/build/outputs/apk/pax/debug/app-pax-debug.apk",
+      "bytes": 35258222,
+      "sha256": "AA7A0B8DEE76A86F2467368D23D77989C955ABEC70DF382B274972561FAD2EEC"
+    },
+    {
+      "path": "app/build/outputs/apk/pax/release/app-pax-release-unsigned.apk",
+      "bytes": 8395331,
+      "sha256": "3F34791881B8868A716CA70BE50952E5239CCB90314A85ECE8D18E5392A7016A"
+    }
+  ],
+  "releaseDemoSaleAllowBalance": false,
+  "releaseDebugSerial": ""
+}

@@ -16,14 +16,22 @@ internal class PosEndpointSettings(context: Context) {
     private val productionUrl = configuredUrl(BuildConfig.POS_BASE_URL)
     private val testingUrl = configuredUrl(BuildConfig.POS_TESTING_BASE_URL)?.takeUnless { it == productionUrl }
     private val initialUrl: String by lazy {
-        val hasLegacySession = testingUrl != null && productionUrl != null && runCatching {
-            AndroidEncryptedSessionStore.hasStoredArtifacts(context.noBackupFilesDir)
+        val root = context.noBackupFilesDir
+        val legacyProduction = productionUrl != null && runCatching {
+            AndroidEncryptedSessionStore.hasStoredArtifacts(root)
         }.getOrDefault(true)
-        if (hasLegacySession) {
-            // Older versions omitted the preference for Production, even with a durable session.
-            checkNotNull(productionUrl).also { save(it) }
-        } else {
-            (testingUrl ?: productionUrl).orEmpty()
+        // Existing installations may have opened a Testing service under the
+        // old implicit default without ever saving an environment preference.
+        val legacyTesting = testingUrl?.let { url ->
+            val directory = storageDirectory(root, url)
+            directory.isDirectory && runCatching {
+                AndroidEncryptedSessionStore.hasStoredArtifacts(directory)
+            }.getOrDefault(true)
+        } == true
+        when {
+            legacyProduction -> checkNotNull(productionUrl).also { save(it) }
+            legacyTesting -> checkNotNull(testingUrl).also { save(it) }
+            else -> (productionUrl ?: testingUrl).orEmpty()
         }
     }
     val currentUrl: String get() = preferences.getString("base_url", null) ?: initialUrl

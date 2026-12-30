@@ -1,0 +1,150 @@
+Starting a Gradle Daemon (subsequent builds will be faster)
+Calculating task graph as no cached configuration is available for tasks: testStandardDebugUnitTest lintStandardDebug assemblePaxDebug assemblePaxDebugAndroidTest
+> Task :app:preBuild UP-TO-DATE
+> Task :app:generatePaxDebugAndroidTestAssets UP-TO-DATE
+> Task :app:generatePaxDebugAssets UP-TO-DATE
+> Task :app:prePaxDebugBuild UP-TO-DATE
+> Task :app:preStandardDebugUnitTestBuild UP-TO-DATE
+> Task :app:preStandardDebugBuild UP-TO-DATE
+> Task :app:preStandardDebugAndroidTestBuild SKIPPED
+> Task :app:prePaxDebugAndroidTestBuild SKIPPED
+> Task :app:mergePaxDebugNativeDebugMetadata NO-SOURCE
+> Task :app:validatePaxSdk
+> Task :app:createStandardDebugCompatibleScreenManifests UP-TO-DATE
+> Task :app:generateStandardDebugResources UP-TO-DATE
+> Task :app:createPaxDebugCompatibleScreenManifests UP-TO-DATE
+> Task :app:javaPreCompilePaxDebug UP-TO-DATE
+> Task :app:writePaxDebugAppMetadata UP-TO-DATE
+> Task :app:writePaxDebugSigningConfigVersions UP-TO-DATE
+> Task :app:generatePaxDebugResources UP-TO-DATE
+> Task :app:generateStandardDebugBuildConfig UP-TO-DATE
+> Task :app:validateSigningPaxDebug UP-TO-DATE
+> Task :app:extractProguardFiles UP-TO-DATE
+> Task :app:generatePaxDebugBuildConfig UP-TO-DATE
+> Task :app:javaPreCompileStandardDebugUnitTest UP-TO-DATE
+> Task :app:generatePosNetworkConfig UP-TO-DATE
+> Task :app:javaPreCompileStandardDebug UP-TO-DATE
+> Task :app:generatePaxDebugGlobalSynthetics UP-TO-DATE
+> Task :app:generatePaxDebugAndroidTestResources UP-TO-DATE
+> Task :app:desugarPaxDebugAndroidTestFileDependencies UP-TO-DATE
+> Task :app:extractDeepLinksStandardDebug UP-TO-DATE
+> Task :app:mapStandardDebugSourceSetPaths UP-TO-DATE
+> Task :app:desugarPaxDebugFileDependencies UP-TO-DATE
+> Task :app:preparePaxJniLibs UP-TO-DATE
+> Task :app:javaPreCompilePaxDebugAndroidTest UP-TO-DATE
+> Task :app:processPaxDebugAndroidTestNavigationResources UP-TO-DATE
+> Task :app:generatePaxDebugAndroidTestGlobalSynthetics UP-TO-DATE
+> Task :app:mapPaxDebugSourceSetPaths UP-TO-DATE
+> Task :app:extractDeepLinksPaxDebug UP-TO-DATE
+> Task :app:mapPaxDebugAndroidTestSourceSetPaths UP-TO-DATE
+> Task :app:validateSigningPaxDebugAndroidTest UP-TO-DATE
+> Task :app:writePaxDebugAndroidTestSigningConfigVersions UP-TO-DATE
+> Task :app:mergePaxDebugAndroidTestJniLibFolders UP-TO-DATE
+> Task :app:mergePaxDebugJniLibFolders UP-TO-DATE
+> Task :app:compilePaxDebugAndroidTestNavigationResources UP-TO-DATE
+> Task :app:packagePaxDebugAndroidTestResources UP-TO-DATE
+> Task :app:packagePaxDebugResources UP-TO-DATE
+> Task :app:packageStandardDebugResources UP-TO-DATE
+> Task :app:parsePaxDebugAndroidTestLocalResources UP-TO-DATE
+> Task :app:generatePaxDebugAndroidTestRFile UP-TO-DATE
+> Task :app:checkStandardDebugAarMetadata UP-TO-DATE
+> Task :app:checkPaxDebugAarMetadata UP-TO-DATE
+> Task :app:mergePaxDebugResources UP-TO-DATE
+> Task :app:mergeStandardDebugResources UP-TO-DATE
+> Task :app:mergePaxDebugAndroidTestResources UP-TO-DATE
+> Task :app:checkPaxDebugAndroidTestAarMetadata UP-TO-DATE
+> Task :app:mergePaxDebugAssets UP-TO-DATE
+> Task :app:mergePaxDebugAndroidTestAssets UP-TO-DATE
+> Task :app:compressPaxDebugAssets UP-TO-DATE
+> Task :app:compressPaxDebugAndroidTestAssets UP-TO-DATE
+> Task :app:processPaxDebugNavigationResources UP-TO-DATE
+> Task :app:processStandardDebugNavigationResources UP-TO-DATE
+> Task :app:compileStandardDebugNavigationResources UP-TO-DATE
+> Task :app:parseStandardDebugLocalResources UP-TO-DATE
+> Task :app:parsePaxDebugLocalResources UP-TO-DATE
+> Task :app:generateStandardDebugRFile UP-TO-DATE
+> Task :app:generatePaxDebugRFile UP-TO-DATE
+> Task :app:checkPaxDebugDuplicateClasses UP-TO-DATE
+> Task :app:processStandardDebugMainManifest UP-TO-DATE
+> Task :app:processPaxDebugMainManifest UP-TO-DATE
+> Task :app:processStandardDebugManifest UP-TO-DATE
+> Task :app:mergePaxDebugAndroidTestManifest UP-TO-DATE
+> Task :app:processStandardDebugManifestForPackage UP-TO-DATE
+> Task :app:mergeLibDexPaxDebug UP-TO-DATE
+> Task :app:compilePaxDebugNavigationResources UP-TO-DATE
+> Task :app:processPaxDebugManifest UP-TO-DATE
+> Task :app:processPaxDebugAndroidTestManifest UP-TO-DATE
+> Task :app:processPaxDebugManifestForPackage UP-TO-DATE
+> Task :app:generatePaxDebugAndroidTestBuildConfig UP-TO-DATE
+> Task :app:mergePaxDebugNativeLibs UP-TO-DATE
+> Task :app:stripPaxDebugDebugSymbols UP-TO-DATE
+> Task :app:mergeExtDexPaxDebug UP-TO-DATE
+> Task :app:mergePaxDebugAndroidTestNativeLibs NO-SOURCE
+> Task :app:stripPaxDebugAndroidTestDebugSymbols NO-SOURCE
+> Task :app:processPaxDebugResources UP-TO-DATE
+> Task :app:processStandardDebugResources UP-TO-DATE
+> Task :app:processPaxDebugAndroidTestResources UP-TO-DATE
+> Task :app:checkPaxDebugAndroidTestDuplicateClasses UP-TO-DATE
+> Task :app:mergeLibDexPaxDebugAndroidTest UP-TO-DATE
+> Task :app:mergeExtDexPaxDebugAndroidTest UP-TO-DATE
+> Task :app:compilePaxDebugKotlin
+> Task :app:processPaxDebugJavaRes
+> Task :app:compileStandardDebugKotlin
+> Task :app:compilePaxDebugJavaWithJavac UP-TO-DATE
+> Task :app:bundlePaxDebugClassesToCompileJar
+> Task :app:dexBuilderPaxDebug
+> Task :app:mergeProjectDexPaxDebug
+> Task :app:compilePaxDebugAndroidTestKotlin
+> Task :app:processPaxDebugAndroidTestJavaRes UP-TO-DATE
+> Task :app:mergePaxDebugAndroidTestJavaResource UP-TO-DATE
+> Task :app:compilePaxDebugAndroidTestJavaWithJavac UP-TO-DATE
+> Task :app:dexBuilderPaxDebugAndroidTest
+> Task :app:mergeProjectDexPaxDebugAndroidTest
+> Task :app:mergePaxDebugJavaResource
+> Task :app:packagePaxDebugAndroidTest
+> Task :app:assemblePaxDebugAndroidTest
+> Task :app:createPaxDebugAndroidTestApkListingFileRedirect UP-TO-DATE
+> Task :app:packagePaxDebug
+> Task :app:assemblePaxDebug
+> Task :app:createPaxDebugApkListingFileRedirect UP-TO-DATE
+> Task :app:compileStandardDebugJavaWithJavac UP-TO-DATE
+> Task :app:processStandardDebugJavaRes
+> Task :app:generateStandardDebugLintReportModel
+> Task :app:bundleStandardDebugClassesToRuntimeJar
+> Task :app:bundleStandardDebugClassesToCompileJar
+> Task :app:generateStandardDebugUnitTestLintModel
+> Task :app:generateStandardDebugAndroidTestLintModel
+
+> Task :app:compileStandardDebugUnitTestKotlin FAILED
+e: file:///C:/Users/Manuel.lu/source/novvan-pos/app/src/test/java/com/novvan/pos/core/session/SessionRepositoryTest.kt:133:82 Unresolved reference 'fail'.
+e: file:///C:/Users/Manuel.lu/source/novvan-pos/app/src/test/java/com/novvan/pos/core/session/SessionRepositoryTest.kt:151:86 Unresolved reference 'fail'.
+e: file:///C:/Users/Manuel.lu/source/novvan-pos/app/src/test/java/com/novvan/pos/core/session/SessionRepositoryTest.kt:180:63 Unresolved reference 'fail'.
+
+> Task :app:lintAnalyzeStandardDebug
+> Task :app:lintAnalyzeStandardDebugUnitTest
+> Task :app:lintAnalyzeStandardDebugAndroidTest
+
+[Incubating] Problems report is available at: file:///C:/Users/Manuel.lu/source/novvan-pos/build/reports/problems/problems-report.html
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':app:compileStandardDebugUnitTestKotlin' (registered by plugin 'com.android.internal.application').
+> A failure occurred while executing org.jetbrains.kotlin.compilerRunner.GradleCompilerRunnerWithWorkers$GradleKotlinCompilerWorkAction
+   > Compilation error. See log for more details
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.8.0/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD FAILED in 2m 27s
+105 actionable tasks: 23 executed, 82 up-to-date
+Configuration cache entry stored.

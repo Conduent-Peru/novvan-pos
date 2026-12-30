@@ -1,8 +1,8 @@
 package com.novvan.pos.core.printing
 
+import com.novvan.pos.core.money.formatSoles
 import com.novvan.pos.core.session.ServiceSummary
 import com.novvan.pos.core.session.ServiceTicket
-import com.novvan.pos.core.session.InvalidServiceReceipt
 import com.novvan.pos.core.transaction.TransactionOperation
 import com.novvan.pos.core.transaction.TransactionReceipt
 import java.math.BigDecimal
@@ -21,9 +21,7 @@ class PrintableTicket(
     override fun toString() = "PrintableTicket(redacted)"
 }
 
-fun formatServiceMoney(cents: BigDecimal): String =
-    "S/ " + cents.movePointLeft(2).let { it.setScale(maxOf(2, it.stripTrailingZeros().scale())) }
-        .toPlainString().replace('.', ',')
+fun formatServiceMoney(cents: BigDecimal): String = "S/ " + formatSoles(cents)
 
 fun formatServiceDate(value: String?): String = value?.let {
     runCatching { TicketDateTimeFormat.format(LocalDateTime.parse(it,
@@ -32,18 +30,6 @@ fun formatServiceDate(value: String?): String = value?.let {
 
 /** Substitutes only documented WS fields with confirmed operation/service data. */
 class TicketFormatter(private val serverNamespace: String) {
-    fun invalidService(receipt: InvalidServiceReceipt, fontSize: Int = 18): PrintableTicket {
-        val lines = listOfNotNull(
-            "NOVVAN POS", "SERVICIO INVÁLIDO", "CONSTANCIA DE INCIDENCIA", "",
-            "Fecha: ${formatServiceDate(receipt.detectedAt)}",
-            "Equipo: ${clean(receipt.serialNumber)}",
-            "Emplazamiento: ${receipt.siteCode}", "Agente: ${receipt.agentCode}",
-            "Servicio: ${receipt.serviceNumber ?: "No disponible"}",
-            receipt.startedAt?.let { "Inicio: ${formatServiceDate(it)}" },
-        )
-        return PrintableTicket("invalid-service-${receipt.id}", lines.joinToString("\n"), fontSize)
-    }
-
     fun transaction(receipt: TransactionReceipt, service: ServiceSummary, serial: String,
         template: TicketTemplate = TicketTemplates.reference(TicketKind.TRANSACTION), fontSize: Int = 18): PrintableTicket {
         require(receipt.serverTransactionId.toLongOrNull()?.let { it > 0 } == true)
@@ -71,9 +57,9 @@ class TicketFormatter(private val serverNamespace: String) {
             "NUM_SERVICIO" to ticket.number.toString(),
             "CANT_REC" to reloads.sumOf { it.quantity.toLong() }.toString(),
             "CANT_EMI" to support.sumOf { it.quantity.toLong() }.toString(),
-            "MONTO_REC" to amount(reloads.fold(BigDecimal.ZERO) { sum, item -> sum + item.rawAmount }),
-            "MONTO_EMI" to amount(support.fold(BigDecimal.ZERO) { sum, item -> sum + item.rawAmount }),
-            "TOTAL_INGRESOS" to amount(ticket.rawIncome),
+            "MONTO_REC" to formatSoles(reloads.fold(BigDecimal.ZERO) { sum, item -> sum + item.rawAmount }),
+            "MONTO_EMI" to formatSoles(support.fold(BigDecimal.ZERO) { sum, item -> sum + item.rawAmount }),
+            "TOTAL_INGRESOS" to formatSoles(ticket.rawIncome),
         ))
         return PrintableTicket(serviceIdentity(ticket, serial), text, fontSize, serviceDetailRange(template))
     }
@@ -145,8 +131,7 @@ class TicketFormatter(private val serverNamespace: String) {
         MessageDigest.getInstance("SHA-256").digest("$serverNamespace|$type|$serial|$reference".toByteArray())
             .joinToString("") { "%02x".format(it) }
     private fun clean(value: String) = value.replace(Regex("[\\p{Cntrl}]"), " ").take(160)
-    private fun amount(value: Long) = BigDecimal.valueOf(value, 2).toPlainString()
-    private fun amount(value: BigDecimal) = value.movePointLeft(2).setScale(maxOf(2, value.movePointLeft(2).stripTrailingZeros().scale())).toPlainString()
+    private fun amount(cents: Long) = formatSoles(BigDecimal.valueOf(cents))
     private fun timestamp(value: String): String = TicketDateTimeFormat.format(LocalDateTime.parse(value, CANONICAL))
     companion object {
         private val CANONICAL = DateTimeFormatter.ofPattern("uuuuMMddHHmmss", Locale.ROOT)

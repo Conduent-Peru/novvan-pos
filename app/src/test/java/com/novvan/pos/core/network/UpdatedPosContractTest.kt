@@ -32,6 +32,25 @@ class UpdatedPosContractTest {
     private val json = PosRestClient.wireJson
 
     @Test
+    fun backgroundCheckRequiresAVersionAndOnlySendsGet() = runBlocking {
+        MockWebServer().use { server ->
+            val client = PosRestClient(server.url("/").toString())
+            server.enqueue(MockResponse().setResponseCode(503))
+            server.enqueue(MockResponse().setBody("<html>Wi-Fi</html>"))
+            server.enqueue(MockResponse().setBody("[]"))
+            server.enqueue(MockResponse().setBody("[\"OK\"]"))
+            assertEquals(listOf(false, false, false, true), List(4) { client.probeService() })
+            assertEquals(4, server.requestCount)
+            repeat(4) {
+                val request = server.takeRequest()
+                assertEquals("GET", request.method)
+                assertEquals("/api/RetailerMF/GetVersion", request.path)
+                assertEquals(0L, request.bodySize)
+            }
+        }
+    }
+
+    @Test
     fun connectivityRecoversAfterAReadOnlyProbe() = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setResponseCode(503))
@@ -145,7 +164,7 @@ class UpdatedPosContractTest {
                 MockResponse().setHeader("Content-Type", "application/json")
                     .setBody("""{"estado_login":0,"POSToken":"TEST-TOKEN","emplazamiento_POS":400,"corredor_id":40,"emplazamiento_corredor":"CPAB - San Juan de Lurigancho","emplazamiento_consorcio":"Santa Catalina","desc_emplazamiento":"TXP - 400","POS_DebutService":"20261029120000","POS_NumService":7,"POS_UserRole":300,"POS_Params":[{"no_parametro":100,"nombre_parametro":"TIMEOUT_LOGIN","valor_parametro":"45","info_parametro":"Inactividad (min)"}]}"""),
             )
-            val login = client.sessionApi.login(LoginRequest("TEST-SERIAL", 5200, 1234, 500))
+            val login = client.sessionApi.login(LoginRequest("TEST-SERIAL", 5200, 1234))
             assertEquals(300, login.POS_UserRole)
             assertEquals("45", login.POS_Params?.single()?.valor_parametro)
             assertEquals(400, login.emplazamiento_POS)

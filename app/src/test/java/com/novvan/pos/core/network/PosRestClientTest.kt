@@ -8,6 +8,7 @@ import com.novvan.pos.core.network.dto.LoadCardRequest
 import com.novvan.pos.core.network.dto.LoginRequest
 import com.novvan.pos.core.network.dto.LogoffRequest
 import com.novvan.pos.core.network.dto.RecoverTokenRequest
+import com.novvan.pos.core.network.dto.ResolvePendingOpeningRequest
 import com.novvan.pos.core.network.dto.ReloadCardRequest
 import com.novvan.pos.core.network.dto.ReloadTerminatedRequest
 import com.novvan.pos.core.network.dto.TicketServiceRequest
@@ -47,16 +48,39 @@ class PosRestClientTest {
     }
 
     @Test
+    fun pendingOpeningVerificationUsesItsOwnRouteAndEchoedIdentity() = runBlocking {
+        val attempt = "198acdea-0a63-4e89-8a47-973f619af258"
+        respond("""{"estado_ws":-701}""")
+        assertEquals(-701, client.sessionApi.login(LoginRequest(SERIAL, 1234, 5678, attempt)).estado_login)
+        assertRequest(
+            "POST", "api/WSLogin/POSLogin",
+            """{"pSerialCodePOS":"$SERIAL","pCodigoAgente":1234,"pClaveAgente":5678,"pOpeningAttemptId":"$attempt"}""",
+        )
+
+        respond("""{"estado_ws":0,"pSerialCodePOS":"$SERIAL","pOpeningAttemptId":"$attempt","sin_servicio_abierto":true}""")
+        val response = client.sessionApi.resolvePendingOpening(ResolvePendingOpeningRequest(SERIAL, attempt, 4321, 8765))
+
+        assertEquals(0, response.estado_ws)
+        assertEquals(SERIAL, response.pSerialCodePOS)
+        assertEquals(attempt, response.pOpeningAttemptId)
+        assertEquals(true, response.sin_servicio_abierto)
+        assertRequest(
+            "POST", "api/WSLogin/POSResolvePendingOpening",
+            """{"pSerialCodePOS":"$SERIAL","pOpeningAttemptId":"$attempt","pCodigoAgente":4321,"pClaveAgente":8765}""",
+        )
+    }
+
+    @Test
     fun sessionRoutesPreserveExactWireFieldNamesAndNumericCredentials() = runBlocking {
         respond(
             """{"estado_login":0,"POSToken":"$TOKEN","emplazamiento_POS":123,"POS_DebutService":"20261023090000","POS_NumService":7,"future_field":true}""",
         )
-        val login = client.sessionApi.login(LoginRequest(SERIAL, 1234, 5678, 123))
+        val login = client.sessionApi.login(LoginRequest(SERIAL, 1234, 5678))
         assertEquals(TOKEN, login.POSToken)
         assertEquals(7, login.POS_NumService)
         assertRequest(
             "POST", "api/WSLogin/POSLogin",
-            """{"pSerialCodePOS":"$SERIAL","pCodigoAgente":1234,"pClaveAgente":5678,"pEmplazamientoPOS":123}""",
+            """{"pSerialCodePOS":"$SERIAL","pCodigoAgente":1234,"pClaveAgente":5678}""",
         )
 
         respond("""{"estado_logoff":0}""")
@@ -180,7 +204,7 @@ class PosRestClientTest {
     fun applicationErrorStatusRemainsDistinctFromHttpFailureAndHasNullablePayload() = runBlocking {
         for (status in listOf(-701, -702, -303, -704, -705)) {
             respond("""{"estado_ws":$status,"desc_estado":"Instrucciones del WS"}""")
-            val response = client.sessionApi.login(LoginRequest(SERIAL, 1234, 5678, 123))
+            val response = client.sessionApi.login(LoginRequest(SERIAL, 1234, 5678))
             assertEquals(status, response.estado_login)
             assertEquals("Instrucciones del WS", response.desc_estado)
             assertNull(response.POSToken)
@@ -225,7 +249,7 @@ class PosRestClientTest {
     fun preservesHttpFailureWithoutTreatingAnErrorBodyAsSuccess() {
         server.enqueue(MockResponse().setResponseCode(500).setBody("synthetic error"))
         val error = assertThrows(HttpException::class.java) {
-            runBlocking { client.sessionApi.login(LoginRequest(SERIAL, 1234, 5678, 123)) }
+            runBlocking { client.sessionApi.login(LoginRequest(SERIAL, 1234, 5678)) }
         }
         assertEquals(500, error.code())
         assertEquals(1, server.requestCount)
@@ -238,7 +262,7 @@ class PosRestClientTest {
         )
         respond("""{"estado_login":0,"POSToken":"SHOULD-NOT-BE-USED"}""")
         val error = assertThrows(HttpException::class.java) {
-            runBlocking { client.sessionApi.login(LoginRequest(SERIAL, 1234, 5678, 123)) }
+            runBlocking { client.sessionApi.login(LoginRequest(SERIAL, 1234, 5678)) }
         }
         assertEquals(308, error.code())
         assertEquals(1, server.requestCount)
@@ -260,7 +284,7 @@ class PosRestClientTest {
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
         respond("""{"estado_login":0,"POSToken":"SHOULD-NOT-BE-USED"}""")
         assertThrows(IOException::class.java) {
-            runBlocking { client.sessionApi.login(LoginRequest(SERIAL, 1234, 5678, 123)) }
+            runBlocking { client.sessionApi.login(LoginRequest(SERIAL, 1234, 5678)) }
         }
         assertEquals(1, server.requestCount)
     }

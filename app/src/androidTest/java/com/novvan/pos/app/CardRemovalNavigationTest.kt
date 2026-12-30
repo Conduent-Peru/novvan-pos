@@ -65,7 +65,7 @@ class CardRemovalNavigationTest {
         lateinit var session: SessionViewModel
         lateinit var cards: CardFlowViewModel
         compose.runOnUiThread {
-            session = SessionViewModel(sessions, hardware, "", 321, null).also { models.put("session", it) }
+            session = SessionViewModel(sessions, hardware, "", null).also { models.put("session", it) }
             cards = CardFlowViewModel(hardware, sessions, coordinator).also { models.put("cards", it) }
         }
         compose.setContent { NovvanPOSTheme { NovvanApp(session, cards) } }
@@ -76,7 +76,7 @@ class CardRemovalNavigationTest {
         compose.onNodeWithText("Ingresar monto").performScrollTo().performClick()
         compose.onNodeWithText("S/ 1").performScrollTo().performClick()
         val amountLabel = if (sale) "Primera recarga en soles" else "Importe en soles"
-        compose.onNodeWithContentDescription(amountLabel).assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("1,00")))
+        compose.onNodeWithContentDescription(amountLabel).assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("1.00")))
 
         compose.runOnIdle { hardware.present = false }
         compose.waitUntil(5_000) { cards.state.value.phase == CardFlowPhase.WAITING }
@@ -125,6 +125,8 @@ class CardRemovalNavigationTest {
     }
 
     private class SessionQueries : SessionApi {
+        override suspend fun resolvePendingOpening(request: com.novvan.pos.core.network.dto.ResolvePendingOpeningRequest) =
+            error("No opening verification expected")
         override suspend fun ticketFormat(request: com.novvan.pos.core.network.dto.TicketFormatRequest) =
             com.novvan.pos.core.network.dto.TicketFormatResponse(-999)
         override suspend fun recoverToken(request: RecoverTokenRequest) = RecoverTokenResponse(0, STARTED, 321, 1234, 11)

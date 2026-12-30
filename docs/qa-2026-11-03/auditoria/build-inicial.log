@@ -1,0 +1,184 @@
+Starting a Gradle Daemon, 1 incompatible and 1 stopped Daemons could not be reused, use --status for details
+Calculating task graph as no cached configuration is available for tasks: testStandardDebugUnitTest testPaxDebugUnitTest lintStandardDebug lintPaxDebug assembleStandardDebug assemblePaxDebug assemblePaxDebugAndroidTest
+> Task :app:preBuild UP-TO-DATE
+> Task :app:generatePaxDebugAssets UP-TO-DATE
+> Task :app:generateStandardDebugAssets UP-TO-DATE
+> Task :app:generatePaxDebugAndroidTestAssets UP-TO-DATE
+> Task :app:preStandardDebugBuild UP-TO-DATE
+> Task :app:prePaxDebugBuild UP-TO-DATE
+> Task :app:preStandardDebugUnitTestBuild UP-TO-DATE
+> Task :app:prePaxDebugUnitTestBuild UP-TO-DATE
+> Task :app:preStandardDebugAndroidTestBuild SKIPPED
+> Task :app:prePaxDebugAndroidTestBuild SKIPPED
+> Task :app:mergeStandardDebugNativeDebugMetadata NO-SOURCE
+> Task :app:validatePaxSdk
+> Task :app:extractProguardFiles UP-TO-DATE
+> Task :app:generatePosNetworkConfig UP-TO-DATE
+> Task :app:javaPreCompileStandardDebug UP-TO-DATE
+> Task :app:generatePaxDebugBuildConfig UP-TO-DATE
+> Task :app:javaPreCompilePaxDebug UP-TO-DATE
+> Task :app:generateStandardDebugBuildConfig UP-TO-DATE
+> Task :app:createStandardDebugCompatibleScreenManifests UP-TO-DATE
+> Task :app:createPaxDebugCompatibleScreenManifests UP-TO-DATE
+> Task :app:javaPreCompileStandardDebugUnitTest UP-TO-DATE
+> Task :app:generatePaxDebugResources UP-TO-DATE
+> Task :app:generateStandardDebugResources UP-TO-DATE
+> Task :app:mergePaxDebugNativeDebugMetadata NO-SOURCE
+> Task :app:mapPaxDebugSourceSetPaths UP-TO-DATE
+> Task :app:mapStandardDebugSourceSetPaths UP-TO-DATE
+> Task :app:extractDeepLinksPaxDebug UP-TO-DATE
+> Task :app:writeStandardDebugAppMetadata
+> Task :app:generatePaxDebugGlobalSynthetics UP-TO-DATE
+> Task :app:extractDeepLinksStandardDebug UP-TO-DATE
+> Task :app:desugarStandardDebugFileDependencies
+> Task :app:packageStandardDebugResources UP-TO-DATE
+> Task :app:validateSigningPaxDebug UP-TO-DATE
+> Task :app:desugarPaxDebugFileDependencies UP-TO-DATE
+> Task :app:writePaxDebugSigningConfigVersions UP-TO-DATE
+> Task :app:writePaxDebugAppMetadata UP-TO-DATE
+> Task :app:processPaxDebugAndroidTestNavigationResources UP-TO-DATE
+> Task :app:generatePaxDebugAndroidTestResources UP-TO-DATE
+> Task :app:packagePaxDebugResources UP-TO-DATE
+> Task :app:javaPreCompilePaxDebugAndroidTest UP-TO-DATE
+> Task :app:generatePaxDebugAndroidTestGlobalSynthetics UP-TO-DATE
+> Task :app:desugarPaxDebugAndroidTestFileDependencies UP-TO-DATE
+> Task :app:preparePaxJniLibs UP-TO-DATE
+> Task :app:packagePaxDebugAndroidTestResources UP-TO-DATE
+> Task :app:mapPaxDebugAndroidTestSourceSetPaths UP-TO-DATE
+> Task :app:mergePaxDebugJniLibFolders UP-TO-DATE
+> Task :app:parsePaxDebugAndroidTestLocalResources UP-TO-DATE
+> Task :app:generatePaxDebugAndroidTestRFile UP-TO-DATE
+> Task :app:writeStandardDebugSigningConfigVersions
+> Task :app:mergePaxDebugAndroidTestJniLibFolders UP-TO-DATE
+> Task :app:compilePaxDebugAndroidTestNavigationResources UP-TO-DATE
+> Task :app:validateSigningPaxDebugAndroidTest UP-TO-DATE
+> Task :app:validateSigningStandardDebug
+> Task :app:writePaxDebugAndroidTestSigningConfigVersions UP-TO-DATE
+> Task :app:checkPaxDebugAarMetadata UP-TO-DATE
+> Task :app:checkStandardDebugAarMetadata UP-TO-DATE
+> Task :app:javaPreCompilePaxDebugUnitTest
+> Task :app:processStandardDebugNavigationResources UP-TO-DATE
+> Task :app:processPaxDebugNavigationResources UP-TO-DATE
+> Task :app:compileStandardDebugNavigationResources UP-TO-DATE
+> Task :app:parseStandardDebugLocalResources UP-TO-DATE
+> Task :app:parsePaxDebugLocalResources UP-TO-DATE
+> Task :app:mergePaxDebugResources UP-TO-DATE
+> Task :app:mergeStandardDebugResources UP-TO-DATE
+> Task :app:generateStandardDebugRFile UP-TO-DATE
+> Task :app:mergePaxDebugAssets UP-TO-DATE
+> Task :app:mergePaxDebugAndroidTestResources UP-TO-DATE
+> Task :app:compilePaxDebugNavigationResources UP-TO-DATE
+> Task :app:generatePaxDebugRFile UP-TO-DATE
+> Task :app:checkPaxDebugAndroidTestAarMetadata UP-TO-DATE
+> Task :app:mergePaxDebugAndroidTestAssets UP-TO-DATE
+> Task :app:compressPaxDebugAssets UP-TO-DATE
+> Task :app:compressPaxDebugAndroidTestAssets UP-TO-DATE
+> Task :app:checkPaxDebugDuplicateClasses UP-TO-DATE
+> Task :app:mergeStandardDebugJniLibFolders
+> Task :app:mergePaxDebugNativeLibs UP-TO-DATE
+> Task :app:mergeLibDexPaxDebug UP-TO-DATE
+> Task :app:processPaxDebugMainManifest UP-TO-DATE
+> Task :app:processPaxDebugManifest UP-TO-DATE
+> Task :app:stripPaxDebugDebugSymbols UP-TO-DATE
+> Task :app:processStandardDebugMainManifest UP-TO-DATE
+> Task :app:processPaxDebugManifestForPackage UP-TO-DATE
+> Task :app:processStandardDebugManifest UP-TO-DATE
+> Task :app:processStandardDebugManifestForPackage UP-TO-DATE
+> Task :app:mergePaxDebugAndroidTestManifest UP-TO-DATE
+> Task :app:processPaxDebugAndroidTestManifest UP-TO-DATE
+> Task :app:generatePaxDebugAndroidTestBuildConfig UP-TO-DATE
+> Task :app:mergeExtDexPaxDebug UP-TO-DATE
+> Task :app:checkPaxDebugAndroidTestDuplicateClasses UP-TO-DATE
+> Task :app:mergePaxDebugAndroidTestNativeLibs NO-SOURCE
+> Task :app:mergeLibDexPaxDebugAndroidTest UP-TO-DATE
+> Task :app:stripPaxDebugAndroidTestDebugSymbols NO-SOURCE
+> Task :app:mergeStandardDebugAssets
+> Task :app:compressStandardDebugAssets
+> Task :app:mergeExtDexPaxDebugAndroidTest UP-TO-DATE
+> Task :app:mergeStandardDebugNativeLibs
+> Task :app:processPaxDebugResources UP-TO-DATE
+> Task :app:processStandardDebugResources UP-TO-DATE
+> Task :app:processPaxDebugAndroidTestResources UP-TO-DATE
+
+> Task :app:stripStandardDebugDebugSymbols
+Unable to strip the following libraries, packaging them as they are: libandroidx.graphics.path.so. Run with --info option to learn more.
+
+> Task :app:checkStandardDebugDuplicateClasses
+> Task :app:mergeLibDexStandardDebug
+> Task :app:generateStandardDebugGlobalSynthetics
+> Task :app:mergeExtDexStandardDebug
+> Task :app:compileStandardDebugKotlin
+> Task :app:compilePaxDebugKotlin
+> Task :app:processStandardDebugJavaRes UP-TO-DATE
+> Task :app:processPaxDebugJavaRes UP-TO-DATE
+> Task :app:mergePaxDebugJavaResource UP-TO-DATE
+> Task :app:compilePaxDebugJavaWithJavac
+> Task :app:compileStandardDebugJavaWithJavac
+> Task :app:bundlePaxDebugClassesToCompileJar UP-TO-DATE
+> Task :app:bundleStandardDebugClassesToCompileJar UP-TO-DATE
+> Task :app:bundleStandardDebugClassesToRuntimeJar UP-TO-DATE
+> Task :app:dexBuilderPaxDebug UP-TO-DATE
+> Task :app:mergeProjectDexPaxDebug UP-TO-DATE
+> Task :app:packagePaxDebug UP-TO-DATE
+> Task :app:createPaxDebugApkListingFileRedirect UP-TO-DATE
+> Task :app:assemblePaxDebug UP-TO-DATE
+> Task :app:bundlePaxDebugClassesToRuntimeJar
+> Task :app:generateStandardDebugAndroidTestLintModel
+> Task :app:generatePaxDebugAndroidTestLintModel
+> Task :app:generateStandardDebugLintReportModel
+> Task :app:generatePaxDebugUnitTestLintModel
+> Task :app:generateStandardDebugUnitTestLintModel
+> Task :app:generatePaxDebugLintReportModel
+> Task :app:mergeStandardDebugJavaResource
+> Task :app:dexBuilderStandardDebug
+> Task :app:mergeProjectDexStandardDebug
+> Task :app:packageStandardDebug
+> Task :app:assembleStandardDebug
+> Task :app:createStandardDebugApkListingFileRedirect
+> Task :app:compilePaxDebugAndroidTestKotlin
+> Task :app:processPaxDebugAndroidTestJavaRes UP-TO-DATE
+> Task :app:mergePaxDebugAndroidTestJavaResource UP-TO-DATE
+> Task :app:compilePaxDebugAndroidTestJavaWithJavac
+> Task :app:dexBuilderPaxDebugAndroidTest UP-TO-DATE
+> Task :app:mergeProjectDexPaxDebugAndroidTest UP-TO-DATE
+> Task :app:packagePaxDebugAndroidTest UP-TO-DATE
+> Task :app:assemblePaxDebugAndroidTest UP-TO-DATE
+> Task :app:createPaxDebugAndroidTestApkListingFileRedirect UP-TO-DATE
+> Task :app:lintAnalyzePaxDebug
+> Task :app:lintAnalyzeStandardDebug
+> Task :app:lintAnalyzePaxDebugAndroidTest
+> Task :app:compilePaxDebugUnitTestKotlin
+> Task :app:compileStandardDebugUnitTestKotlin
+> Task :app:compilePaxDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :app:processPaxDebugUnitTestJavaRes
+> Task :app:compileStandardDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :app:processStandardDebugUnitTestJavaRes UP-TO-DATE
+> Task :app:testStandardDebugUnitTest UP-TO-DATE
+> Task :app:testPaxDebugUnitTest
+> Task :app:lintAnalyzeStandardDebugAndroidTest
+> Task :app:lintAnalyzeStandardDebugUnitTest
+
+> Task :app:lintReportStandardDebug
+Wrote HTML report to file:///C:/Users/Manuel.lu/source/novvan-pos/app/build/reports/lint-results-standardDebug.html
+Wrote SARIF report to file:///C:/Users/Manuel.lu/source/novvan-pos/app/build/reports/lint-results-standardDebug.sarif
+
+> Task :app:lintStandardDebug
+> Task :app:lintAnalyzePaxDebugUnitTest
+
+> Task :app:lintReportPaxDebug
+Wrote HTML report to file:///C:/Users/Manuel.lu/source/novvan-pos/app/build/reports/lint-results-paxDebug.html
+Wrote SARIF report to file:///C:/Users/Manuel.lu/source/novvan-pos/app/build/reports/lint-results-paxDebug.sarif
+
+> Task :app:lintPaxDebug
+
+[Incubating] Problems report is available at: file:///C:/Users/Manuel.lu/source/novvan-pos/build/reports/problems/problems-report.html
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.8.0/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD SUCCESSFUL in 2m 52s
+140 actionable tasks: 47 executed, 93 up-to-date
+Configuration cache entry stored.

@@ -48,7 +48,7 @@ class LockScreenInputTest {
         compose.onNodeWithText("Contraseña").performImeAction()
         compose.onNodeWithContentDescription("Cargando inicio").assertDoesNotExist()
         compose.onNodeWithText("Pantalla bloqueada").assertIsDisplayed()
-        compose.onNodeWithText("Verificando…").assertIsDisplayed()
+        compose.onNodeWithText("Verificando contraseña…").assertIsDisplayed()
         compose.runOnIdle { assertTrue(state.value.session.isLocked); assertEquals(1, submissions) }
         compose.runOnIdle { state.value = state.value.copy(busy = false, error = "Contraseña incorrecta.") }
         compose.onNodeWithContentDescription("Cargando inicio").assertDoesNotExist()
@@ -82,19 +82,25 @@ class LockScreenInputTest {
         password.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
     }
 
-    @Test fun incompletePasswordNeverSubmitsAndBusyStateDisablesBothControls() {
+    @Test fun firstDigitEnablesUnlockButIncompletePasswordNeverSubmits() {
         val requests = mutableListOf<String>()
         val state = mutableStateOf(locked())
         compose.setContent { NovvanPOSTheme { LockScreen(state.value) { requests += it } } }
         val password = compose.onNodeWithText("Contraseña")
-        password.performTextInput("123")
+        val unlock = compose.onNodeWithText("Desbloquear")
+        unlock.assertIsNotEnabled()
+        password.performTextInput("1")
+        unlock.assertIsEnabled().performClick()
+        compose.onNodeWithText("Ingresa los 4 dígitos de tu contraseña.").assertIsDisplayed()
+        password.performTextInput("23")
         password.performImeAction()
-        compose.onNodeWithText("Desbloquear").assertIsNotEnabled()
+        unlock.assertIsEnabled()
         compose.runOnIdle { assertTrue(requests.isEmpty()) }
         password.performTextInput("4")
+        compose.onNodeWithText("Ingresa los 4 dígitos de tu contraseña.").assertDoesNotExist()
         compose.runOnIdle { state.value = state.value.copy(busy = true) }
         password.assertIsNotEnabled()
-        compose.onNodeWithText("Verificando…").assertIsNotEnabled()
+        compose.onNodeWithText("Verificando contraseña…").assertIsNotEnabled()
         compose.runOnIdle { assertTrue(requests.isEmpty()) }
     }
 

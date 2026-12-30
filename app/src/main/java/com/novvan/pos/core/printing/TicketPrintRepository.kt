@@ -3,7 +3,6 @@ package com.novvan.pos.core.printing
 import com.novvan.pos.core.hardware.TerminalHardware
 import com.novvan.pos.core.session.ServiceSummary
 import com.novvan.pos.core.session.ServiceTicket
-import com.novvan.pos.core.session.InvalidServiceReceipt
 import com.novvan.pos.core.transaction.TransactionReceipt
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
@@ -33,8 +32,6 @@ interface TicketPrintStore {
 data class TicketPrintOutcome(val printed: Boolean, val message: String)
 
 interface ReceiptPrinter {
-    suspend fun invalidService(receipt: InvalidServiceReceipt): TicketPrintOutcome =
-        TicketPrintOutcome(false, "No está disponible la impresión del servicio inválido.")
     suspend fun transactionPreview(receipt: TransactionReceipt, serial: String): PrintableTicket? = null
     /** Use the saved original when available, or render the authorized service declaration. */
     suspend fun servicePreview(ticket: ServiceTicket, serial: String, maintenance: Boolean = false): PrintableTicket? = null
@@ -53,11 +50,6 @@ class TicketPrintRepository(
     private val fontSize: () -> Int = { 18 },
 ) : ReceiptPrinter {
     private val mutex = Mutex()
-
-    override suspend fun invalidService(receipt: InvalidServiceReceipt): TicketPrintOutcome =
-        submitPrepared("invalid-service-${receipt.id}", reprint = false) {
-            formatter.invalidService(receipt, fontSize())
-        }
 
     override suspend fun transactionPreview(receipt: TransactionReceipt, serial: String): PrintableTicket? = mutex.withLock {
         store.load().firstOrNull { it.id == formatter.transactionIdentity(receipt, serial) }

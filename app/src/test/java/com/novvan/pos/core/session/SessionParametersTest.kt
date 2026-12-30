@@ -7,6 +7,16 @@ import org.junit.Test
 
 class SessionParametersTest {
     @Test
+    fun `card info retry parameter is an extra attempt count and defaults to zero`() {
+        assertEquals(0, parameters().cardInfoRetryCount)
+        assertEquals(1, parameters(" nb_retry_card " to " 1 ").cardInfoRetryCount)
+        assertEquals(3, parameters("NB_RETRY_CARD" to "3").cardInfoRetryCount)
+        for (invalid in listOf("-1", "11", "invalid", "")) {
+            assertEquals(0, parameters("NB_RETRY_CARD" to invalid).cardInfoRetryCount)
+        }
+    }
+
+    @Test
     fun `maintenance timeout defaults to an hour while other profiles keep thirty minutes`() {
         for (role in UserRole.entries) {
             val expected = if (role == UserRole.MAINTENANCE) 60 else 30

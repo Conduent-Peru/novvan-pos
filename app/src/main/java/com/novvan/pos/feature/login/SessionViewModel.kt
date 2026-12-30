@@ -49,7 +49,6 @@ class SessionViewModel(
     private val repository: SessionRepository?,
     private val hardware: TerminalHardware,
     private val debugSerial: String,
-    private val configuredSite: Int,
     private val configurationError: String?,
     private val printer: ReceiptPrinter? = null,
 ) : ViewModel() {
@@ -59,10 +58,15 @@ class SessionViewModel(
     init {
         if (repository != null) {
             viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { repository.state.collect { snapshot ->
-                mutableState.update {
-                    if (snapshot.status == SessionStatus.SIGNED_OUT) it.copy(session = snapshot, ticket = null,
-                        history = emptyList(), closePreview = null, cardStats = null, servicesToday = null, ticketPreview = null)
-                    else it.copy(session = snapshot)
+                mutableState.update { current ->
+                    when {
+                        snapshot.status == SessionStatus.SIGNED_OUT -> current.copy(session = snapshot, ticket = null,
+                            history = emptyList(), closePreview = null, cardStats = null, servicesToday = null, ticketPreview = null)
+                        current.connectionError && current.session.status == SessionStatus.SUSPENDED &&
+                            snapshot.status == SessionStatus.ACTIVE -> current.copy(session = snapshot,
+                                error = null, connectionError = false)
+                        else -> current.copy(session = snapshot)
+                    }
                 }
             } }
             viewModelScope.launch(kotlinx.coroutines.Dispatchers.Default) {
@@ -106,12 +110,7 @@ class SessionViewModel(
         if (session.status == SessionStatus.BLOCKED) {
             throw SessionException(session.notice ?: "Verifica el servicio guardado antes de iniciar sesión.")
         }
-        // A retry must keep the site from its durable opening marker, even when local
-        // configuration has changed since the original request lost its response.
-        val site = if (session.status == SessionStatus.OPENING_UNCERTAIN) {
-            session.service?.siteCode ?: throw SessionException("Verifica la apertura pendiente antes de iniciar sesión.")
-        } else configuredSite
-        repo.login(serial, agent, password, site) { profile ->
+        repo.login(serial, agent, password) { profile ->
             mutableState.update { it.copy(accessPreview = profile) }
         }
     }
@@ -331,12 +330,12 @@ class SessionViewModel(
         private const val LOGIN_TERMINAL_NOTICE = "No se pudo iniciar sesión. Revisa el terminal e inténtalo de nuevo."
         private const val CLOSED_TICKET_NOTICE = "El servicio está cerrado, pero no se pudo consultar su declaración. Puedes volver a consultarla."
 
-        fun factory(repository: SessionRepository?, hardware: TerminalHardware, debugSerial: String, configuredSite: Int, error: String?, printer: ReceiptPrinter? = null) =
+        fun factory(repository: SessionRepository?, hardware: TerminalHardware, debugSerial: String, error: String?, printer: ReceiptPrinter? = null) =
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
                     require(modelClass.isAssignableFrom(SessionViewModel::class.java))
-                    return SessionViewModel(repository, hardware, debugSerial, configuredSite, error, printer) as T
+                    return SessionViewModel(repository, hardware, debugSerial, error, printer) as T
                 }
             }
     }

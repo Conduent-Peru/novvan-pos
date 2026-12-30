@@ -151,7 +151,7 @@ class ClosePreviewStabilityTest {
         lateinit var session: SessionViewModel
         lateinit var cards: CardFlowViewModel
         compose.runOnUiThread {
-            session = SessionViewModel(repository, hardware, "", SITE, null)
+            session = SessionViewModel(repository, hardware, "", null)
                 .also { modelStore.put("session", it) }
             cards = CardFlowViewModel(hardware).also { modelStore.put("cards", it) }
         }
@@ -200,6 +200,8 @@ class ClosePreviewStabilityTest {
     }
 
     private class PreviewApi(@Volatile var nextResponse: CompletableDeferred<TicketServiceResponse>) : SessionApi {
+        override suspend fun resolvePendingOpening(request: com.novvan.pos.core.network.dto.ResolvePendingOpeningRequest) =
+            error("No opening verification expected")
         @Volatile var previewRequests = 0
         @Volatile var recoveryRequests = 0
         @Volatile var loginRequests = 0

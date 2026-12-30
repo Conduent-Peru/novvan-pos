@@ -14,6 +14,9 @@ import android.media.AudioManager
 import android.view.KeyEvent
 import com.novvan.pos.core.hardware.PhysicalKeyControlResult
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import android.Manifest
+import com.novvan.pos.core.network.hasRadioBandPermission
 import androidx.activity.addCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -49,7 +52,6 @@ import androidx.compose.ui.Modifier
 import com.novvan.pos.feature.login.SessionViewModel
 import com.novvan.pos.feature.login.EndpointSettingsDialog
 import com.novvan.pos.core.network.PosEnvironment
-import com.novvan.pos.core.network.deviceConnected
 import com.novvan.pos.feature.card.CardFlowViewModel
 import com.novvan.pos.ui.theme.NovvanPOSTheme
 import com.novvan.pos.ui.components.PosVolume
@@ -67,6 +69,15 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
+    private var radioPermissionGranted by mutableStateOf(false)
+    private val radioPermissionRequest = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        refreshRadioPermission()
+    }
+
+    private fun refreshRadioPermission() {
+        radioPermissionGranted = hasRadioBandPermission(this)
+        (application as NovvanApplication).refreshRadioBandDiagnostics()
+    }
     private lateinit var sessionViewModel: SessionViewModel
     private lateinit var cardFlowViewModel: CardFlowViewModel
     private val terminalMode by lazy { TerminalModeController(this) }
@@ -106,7 +117,7 @@ class MainActivity : ComponentActivity() {
             SessionViewModel.factory(
                 container.sessions, container.hardware,
                 if (BuildConfig.FLAVOR == "standard") BuildConfig.POS_DEBUG_SERIAL else "",
-                BuildConfig.POS_SITE_CODE, container.configurationError, container.printer,
+                container.configurationError, container.printer,
             ),
         )[SessionViewModel::class.java]
         cardFlowViewModel = ViewModelProvider(this, CardFlowViewModel.factory(
@@ -150,8 +161,7 @@ class MainActivity : ComponentActivity() {
                         .collectAsState()
                     val sessionState by sessionViewModel.state.collectAsState()
                     val cards by cardFlowViewModel.state.collectAsState()
-                    val deviceOnline by remember { deviceConnected(applicationContext) }.collectAsState(initial = true)
-                    val serviceUnavailable by container.connectionFailed.collectAsState()
+                    val connection by app.connectionStatus.collectAsState()
                     val canEnter = !sessionState.closingService && !sessionState.printing && !cards.printing &&
                         cards.phase !in setOf(CardFlowPhase.PREPARING, CardFlowPhase.EXECUTING)
                     var settingsOpen by remember(emergency.granted) { mutableStateOf(false) }
@@ -163,9 +173,8 @@ class MainActivity : ComponentActivity() {
                                 openSettings = { settingsOpen = true })
                         }
                         CompositionLocalProvider(LocalMaintenanceCredentials provides credentials) {
-                            NovvanApp(sessionViewModel, cardFlowViewModel, container.battery.state,
-                                connectionUnavailable = !deviceOnline || serviceUnavailable,
-                                probeConnection = container::isServiceReachable)
+                            NovvanApp(sessionViewModel, cardFlowViewModel, container.battery.state, connection,
+                                checkConnectionOnLock = { container.connectionMonitor?.checkNow() })
                         }
                         TopNoticeBanner(terminalNotice, Modifier.align(Alignment.TopCenter)
                             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
@@ -179,6 +188,15 @@ class MainActivity : ComponentActivity() {
                             availableEnvironments = PosEnvironment.entries.filter { endpointSettings.endpoint(it) != null }.toSet(),
                             onSave = ::saveEndpoint,
                             onDismiss = { settingsOpen = false },
+                            radioPermissionGranted = radioPermissionGranted,
+                            onEnableRadio = {
+                                if (hasEmergencyAccess()) radioPermissionRequest.launch(arrayOf(
+                                    Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
+                            },
+                            onExport = {
+                                check(hasEmergencyAccess())
+                                app.exportDiagnostics()
+                            },
                         )
                     }
                 }
@@ -204,6 +222,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        refreshRadioPermission()
         if (::sessionViewModel.isInitialized) {
             val snapshot = sessionViewModel.state.value.session
             applyTerminalAccess(canAccessAndroid(snapshot) || hasEmergencyAccess(), canUseFullPhysicalKeys(snapshot) || hasEmergencyAccess())

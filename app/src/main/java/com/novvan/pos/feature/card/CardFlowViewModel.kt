@@ -10,6 +10,7 @@ import com.novvan.pos.core.hardware.VerifiedMifareSession.Companion.cardIdFromFo
 import com.novvan.pos.core.session.SessionException
 import com.novvan.pos.core.session.SessionRepository
 import com.novvan.pos.core.transaction.CardTransactionCoordinator
+import com.novvan.pos.core.transaction.SALE_BALANCE_BLOCKED_MESSAGE
 import com.novvan.pos.core.transaction.TransactionException
 import com.novvan.pos.core.transaction.TransactionOperation
 import com.novvan.pos.core.printing.ReceiptPrinter
@@ -103,16 +104,23 @@ class CardFlowViewModel(
                             // evidence before querying any card, without an operator prompt.
                             transactions.archivePendingAsTruncated()
                             if (!cardPresentBeforeRead(operation, currentGeneration)) return@withActiveTransactionContext
-                            val snapshot = transactions.inspectCard(context, transactionOperation)
+                            val snapshot = transactions.inspectCard(context, transactionOperation) {
+                                publish(currentGeneration, state.value.copy(
+                                    message = "Reintentando lectura de tarjeta. Mantén la tarjeta en el lector.",
+                                ))
+                            }
                             currentCoroutineContext().ensureActive()
                             observedCardIdentity = snapshot.cardId
                             publish(currentGeneration, CardFlowUiState(
                                 operation = operation, phase = CardFlowPhase.DETECTED,
                                 maskedUid = snapshot.maskedUid, snapshot = snapshot,
-                                message = if (operation == CardFlowOperation.CONSULTATION)
-                                    "Consulta completada. Revisa el saldo de la tarjeta."
-                                else if (!snapshot.reloadAvailable) com.novvan.pos.core.transaction.RELOAD_UNAVAILABLE_MESSAGE
-                                else "Tarjeta consultada. Revisa el saldo e ingresa el importe.",
+                                message = when {
+                                    operation == CardFlowOperation.CONSULTATION ->
+                                        "Consulta completada. Revisa el saldo de la tarjeta."
+                                    snapshot.saleBlockedByBalance -> SALE_BALANCE_BLOCKED_MESSAGE
+                                    !snapshot.reloadAvailable -> com.novvan.pos.core.transaction.RELOAD_UNAVAILABLE_MESSAGE
+                                    else -> "Tarjeta consultada. Revisa el saldo e ingresa el importe."
+                                },
                             ))
                         }
                         return@withLock
@@ -175,6 +183,7 @@ class CardFlowViewModel(
         // Consultation never creates a financial intent, even through a stale callback.
         val operation = previous.operation?.transactionOperation ?: return
         val snapshot = previous.snapshot ?: return
+        if (snapshot.saleBlockedByBalance) return
         if (previous.busy || previous.phase in setOf(CardFlowPhase.SUCCESS, CardFlowPhase.RECOVERY_REQUIRED)) return
         val coordinator = transactions ?: return
         val repository = sessions ?: return
@@ -324,25 +333,36 @@ class CardFlowViewModel(
 
     fun reprint() {
         if (printer == null) return
-        val receipt = state.value.receipt ?: return
-        if (state.value.busy || state.value.phase != CardFlowPhase.SUCCESS) return
+        val current = state.value
+        val receipt = current.receipt ?: return
+        if (current.busy || current.phase != CardFlowPhase.SUCCESS) return
+        val failedPreview = current.ticketPreview?.takeIf { it.error != null }
         // Set the gate before dispatch so rapid taps cannot queue duplicate copies.
-        mutableState.value = state.value.copy(printing = true, printMessage = "Imprimiendo tiquet…")
-        viewModelScope.launch { printConfirmed(receipt, reprint = true) }
+        mutableState.value = current.copy(printing = true, printMessage = "Imprimiendo tiquet…")
+        viewModelScope.launch {
+            val printed = printConfirmed(receipt, reprint = true)
+            val latest = state.value
+            if (printed && failedPreview != null && latest.receipt === receipt && latest.ticketPreview === failedPreview) {
+                openTicketPreview()
+            }
+        }
     }
 
-    private suspend fun printConfirmed(receipt: TransactionReceipt, reprint: Boolean) {
-        val printPort = printer ?: return
+    private suspend fun printConfirmed(receipt: TransactionReceipt, reprint: Boolean): Boolean {
+        val printPort = printer ?: return false
         val context = receiptPrintContext
-        withContext(NonCancellable) {
+        return withContext(NonCancellable) {
             if (state.value.receipt === receipt) mutableState.value = state.value.copy(printing = true, printMessage = "Imprimiendo tiquet…")
-            val message = try {
+            val outcome = try {
                 checkNotNull(context)
-                printPort.transaction(receipt, context.first, context.second, reprint).message
+                printPort.transaction(receipt, context.first, context.second, reprint)
             } catch (_: Exception) {
-                "La operación está confirmada, pero no se pudo imprimir el tiquet. Revisa el papel antes de reimprimir."
+                null
             }
+            val message = outcome?.message
+                ?: "La operación está confirmada, pero no se pudo imprimir el tiquet. Revisa el papel antes de reimprimir."
             if (state.value.receipt === receipt) mutableState.value = state.value.copy(printing = false, printMessage = message)
+            outcome?.printed == true
         }
     }
 
@@ -363,6 +383,11 @@ class CardFlowViewModel(
             } catch (error: Exception) {
                 val pending = try { transactions?.hasPendingTransaction() == true } catch (_: Exception) { true }
                 val canRetry = pending && canRecoverConfirmedFlow(previous)
+                val connectionError = when (error) {
+                    is TransactionException -> error.connectionError
+                    is SessionException -> error.transientConnection
+                    else -> false
+                }
                 val failed = when {
                     pending && confirmedFlowFor(previous) != null ->
                         previous.copy(phase = CardFlowPhase.RECOVERY_REQUIRED, canRetryRecovery = canRetry)
@@ -371,13 +396,10 @@ class CardFlowViewModel(
                 }
                 publish(currentGeneration, failed.copy(
                     preflight = null,
-                    connectionError = when (error) {
-                        is TransactionException -> error.connectionError
-                        is SessionException -> error.transientConnection
-                        else -> false
-                    },
+                    connectionError = connectionError,
                     message = if (pending) {
-                        val detail = if (error is TransactionException || error is SessionException || error is HardwareException) {
+                        val detail = if (!connectionError &&
+                            (error is TransactionException || error is SessionException || error is HardwareException)) {
                             error.message?.takeIf { it.isNotBlank() }
                         } else null
                         listOfNotNull(detail, failed.pendingGuidance).distinct().joinToString(" ")

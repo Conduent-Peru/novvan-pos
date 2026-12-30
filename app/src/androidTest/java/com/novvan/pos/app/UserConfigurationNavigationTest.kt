@@ -1,6 +1,7 @@
 package com.novvan.pos.app
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.activity.ComponentActivity
@@ -65,19 +66,21 @@ class UserConfigurationNavigationTest {
         lateinit var session: SessionViewModel
         lateinit var cards: CardFlowViewModel
         compose.runOnUiThread {
-            session = SessionViewModel(repository, hardware, "", 321, null).also { models.put("session", it) }
+            session = SessionViewModel(repository, hardware, "", null).also { models.put("session", it) }
             cards = CardFlowViewModel(hardware, repository).also { models.put("cards", it) }
         }
         val battery = MutableStateFlow(BatterySnapshot(levelPercent = 25))
-        val disconnected = mutableStateOf(false)
-        var probes = 0
-        compose.setContent { NovvanPOSTheme {
-            NovvanApp(session, cards, battery, connectionUnavailable = disconnected.value,
-                probeConnection = { probes++; disconnected.value = false; true })
-        } }
+        val connection = mutableStateOf(ConnectionStatus.ONLINE)
+        compose.setContent { NovvanPOSTheme { NovvanApp(session, cards, battery, connection.value) } }
         compose.waitUntil(10_000) { !session.state.value.busy }
         compose.onNodeWithContentDescription("Usuario").performTextInput("5000")
         compose.onNodeWithContentDescription("Contraseña").performTextInput("1234")
+        if (role == UserRole.SUPERVISOR) {
+            compose.runOnIdle { connection.value = ConnectionStatus.OFFLINE }
+            compose.onNodeWithText("Apertura de servicio").performScrollTo().assertIsNotEnabled()
+            compose.runOnIdle { assertEquals(0, api.logins); assertNull(store.saved) }
+            compose.runOnIdle { connection.value = ConnectionStatus.ONLINE }
+        }
         compose.onNodeWithText("Apertura de servicio").performScrollTo().performClick()
         compose.waitUntil(10_000) { !session.state.value.busy }
         compose.onNodeWithText("Servicio abierto").assertIsDisplayed()
@@ -110,23 +113,29 @@ class UserConfigurationNavigationTest {
             compose.onNodeWithText("Confirmar recarga").assertDoesNotExist()
             compose.waitUntil(5_000) { hardware.reads == 1 }
             if (role == UserRole.SUPERVISOR) {
-                compose.runOnIdle { disconnected.value = true }
-                compose.onNodeWithText("Verifica tu conexión").assertIsDisplayed()
+                compose.runOnIdle { connection.value = ConnectionStatus.OFFLINE }
+                compose.mainClock.advanceTimeBy(1_000)
+                compose.onNodeWithText("Sin red. Esperando conexión…").assertIsDisplayed()
+                compose.onNodeWithText("Reintentar").assertDoesNotExist()
                 compose.onNodeWithText("OK").assertDoesNotExist()
                 compose.runOnIdle { battery.value = BatterySnapshot(levelPercent = 10) }
                 compose.onNodeWithText("Batería baja (10 %)").assertIsDisplayed()
-                compose.onNodeWithText("Verifica tu conexión").assertDoesNotExist()
+                compose.onNodeWithText("Sin red. Esperando conexión…").assertDoesNotExist()
                 compose.onNodeWithText("OK").performClick()
                 compose.onNodeWithText("Batería baja (10 %)").assertDoesNotExist()
-                compose.onNodeWithText("Reintentar").performClick()
-                compose.onNodeWithText("Verifica tu conexión").assertDoesNotExist()
+                compose.runOnIdle { connection.value = ConnectionStatus.RECONNECTING }
+                compose.onNodeWithText("Reconectando…").assertIsDisplayed()
+                compose.runOnIdle { connection.value = ConnectionStatus.ONLINE }
+                compose.onNodeWithText("Reconectando…").assertDoesNotExist()
                 compose.onNodeWithText("Consulta de saldo").assertIsDisplayed()
-                compose.runOnIdle { assertEquals(1, probes) }
+                compose.runOnIdle { assertEquals(1, api.logins) }
             }
         } else compose.onNodeWithText("Consulta").assertDoesNotExist()
     }
 
     private class ConfigApi(val role: UserRole, val consulta: Boolean) : SessionApi {
+        override suspend fun resolvePendingOpening(request: com.novvan.pos.core.network.dto.ResolvePendingOpeningRequest) =
+            error("No opening verification expected")
         var logins = 0
         override suspend fun login(request: LoginRequest): LoginResponse {
             logins++

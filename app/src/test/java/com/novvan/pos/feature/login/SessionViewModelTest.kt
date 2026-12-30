@@ -23,7 +23,6 @@ import com.novvan.pos.core.session.SessionRepository
 import com.novvan.pos.core.session.SessionStatus
 import com.novvan.pos.core.session.ServiceSummary
 import com.novvan.pos.core.session.ServiceTicket
-import com.novvan.pos.core.session.InvalidServiceReceipt
 import com.novvan.pos.core.session.UserRole
 import com.novvan.pos.core.printing.ReceiptPrinter
 import com.novvan.pos.core.printing.TicketPrintOutcome
@@ -73,24 +72,16 @@ class SessionViewModelTest {
     }
 
     @Test
-    fun `unrecoverable token prints incident before returning startup to login`() = runTest(dispatcher) {
+    fun `unrecoverable token returns startup to login without print feedback`() = runTest(dispatcher) {
         for (status in listOf(-704, -705, -710)) {
             val fixture = Fixture(storedRecord())
             fixture.api.onRecover = { RecoverTokenResponse(status) }
-            val printing = CompletableDeferred<Unit>()
-            val receipts = mutableListOf<InvalidServiceReceipt>()
-            val model = viewModel(fixture, invalidService = { receipts += it; printing.await(); null })
+            val model = viewModel(fixture)
             runCurrent()
-            assertTrue(model.state.value.busy)
-            assertTrue(model.state.value.restoringSession)
-            assertEquals(SessionStatus.BLOCKED, model.state.value.session.status)
-            assertEquals(0, fixture.store.clearCalls)
-            printing.complete(Unit)
-            runCurrent()
-            assertEquals(status, receipts.single().statusCode)
             assertEquals(SessionStatus.SIGNED_OUT, model.state.value.session.status)
             assertFalse(model.state.value.busy)
             assertFalse(model.state.value.restoringSession)
+            assertNull(model.state.value.printMessage)
             assertNull(model.state.value.session.service)
             assertTrue(fixture.api.loginRequests.isEmpty())
             assertTrue(fixture.device.reconnectRequests.isEmpty())
@@ -99,19 +90,19 @@ class SessionViewModelTest {
     }
 
     @Test
-    fun `login success without token prints incident and shows access without a service`() = runTest(dispatcher) {
+    fun `login success without token retains the pending opening without preview or print feedback`() = runTest(dispatcher) {
         val fixture = Fixture()
-        val receipts = mutableListOf<InvalidServiceReceipt>()
         fixture.api.onLogin = { LoginResponse(0, POSToken = null) }
-        val model = viewModel(fixture, invalidService = { receipts += it; null })
+        val model = viewModel(fixture)
         runCurrent()
         model.login(AGENT, PASSWORD)
         runCurrent()
-        assertEquals("POSLogin", receipts.single().source)
-        assertEquals(SessionStatus.SIGNED_OUT, model.state.value.session.status)
+        assertNull(model.state.value.printMessage)
+        assertEquals(SessionStatus.OPENING_UNCERTAIN, model.state.value.session.status)
         assertFalse(model.state.value.busy)
         assertNull(model.state.value.accessPreview)
-        assertNull(fixture.store.record)
+        assertEquals(SessionPhase.OPENING, fixture.store.record?.phase)
+        assertNotNull(fixture.store.record?.openingAttemptId)
         assertEquals(1, fixture.api.loginRequests.size)
     }
 
@@ -188,6 +179,42 @@ class SessionViewModelTest {
         assertFalse(state.error!!.contains("private-network-message"))
         assertTrue(fixture.api.loginRequests.isEmpty())
         assertTrue(fixture.api.logoffRequests.isEmpty())
+    }
+
+    @Test
+    fun `background reconnection clears an earlier network error and preserves a server rejection`() = runTest(dispatcher) {
+        val fixture = Fixture(storedRecord())
+        val repository = createRepository(fixture)
+        val model = viewModel(fixture, repository = repository)
+        runCurrent()
+
+        fixture.api.onList = { throw java.io.IOException("Synthetic unavailable WS") }
+        model.loadHistory()
+        runCurrent()
+        assertTrue(model.state.value.connectionError)
+        assertNotNull(model.state.value.error)
+
+        repository.suspendDevice()
+        runCurrent()
+        assertEquals(SessionStatus.SUSPENDED, model.state.value.session.status)
+        assertTrue(model.state.value.connectionError)
+        repository.reconnectDevice()
+        runCurrent()
+        assertEquals(SessionStatus.ACTIVE, model.state.value.session.status)
+        assertFalse(model.state.value.connectionError)
+        assertNull(model.state.value.error)
+
+        val rejection = "El servidor rechazó la consulta de historial."
+        fixture.api.onList = { ListServicesResponse(-999, desc_estado = rejection) }
+        model.loadHistory()
+        runCurrent()
+        repository.suspendDevice()
+        runCurrent()
+        repository.reconnectDevice()
+        runCurrent()
+        assertEquals(SessionStatus.ACTIVE, model.state.value.session.status)
+        assertFalse(model.state.value.connectionError)
+        assertEquals(rejection, model.state.value.error)
     }
 
     @Test
@@ -303,42 +330,48 @@ class SessionViewModelTest {
     }
 
     @Test
-    fun `new login takes the site only from internal configuration`() = runTest(dispatcher) {
-        val configuredSite = 654
-        val fixture = Fixture().apply {
-            api.onLogin = { LoginResponse(0, TOKEN, configuredSite, STARTED_AT, SERVICE_NUMBER) }
+    fun `new login uses the server reassignment after a service at the previous site closes`() = runTest(dispatcher) {
+        val assignedSite = 654
+        val fixture = Fixture(storedRecord().copy(phase = SessionPhase.CLOSED)).apply {
+            api.onLogin = { LoginResponse(0, TOKEN, assignedSite, STARTED_AT, SERVICE_NUMBER) }
         }
-        val viewModel = viewModel(fixture, configuredSite = configuredSite)
+        val viewModel = viewModel(fixture)
         runCurrent()
+        assertEquals(SessionStatus.SIGNED_OUT, viewModel.state.value.session.status)
 
         viewModel.login(AGENT, PASSWORD)
         runCurrent()
 
-        assertEquals(configuredSite, fixture.api.loginRequests.single().pEmplazamientoPOS)
-        assertTrue(fixture.store.saved.all { it.siteCode == configuredSite })
-        assertEquals(configuredSite, viewModel.state.value.session.service?.siteCode)
+        assertEquals(SERIAL, fixture.api.loginRequests.single().pSerialCodePOS)
+        assertEquals(listOf(0, assignedSite), fixture.store.saved.map { it.siteCode })
+        assertEquals(assignedSite, viewModel.state.value.session.service?.siteCode)
         assertEquals(SessionStatus.ACTIVE, viewModel.state.value.session.status)
         assertNull(viewModel.state.value.error)
     }
 
     @Test
-    fun `pending opening reuses its durable site when internal configuration has changed`() = runTest(dispatcher) {
+    fun `pending opening from an older build uses the current site returned for the same terminal and agent`() = runTest(dispatcher) {
+        val assignedSite = 654
         val pending = storedRecord().copy(
             phase = SessionPhase.OPENING,
             token = null,
             serviceNumber = null,
             startedAt = null,
         )
-        val fixture = Fixture(pending)
-        val viewModel = viewModel(fixture, configuredSite = 654)
+        val fixture = Fixture(pending).apply {
+            api.onLogin = { LoginResponse(0, TOKEN, assignedSite, STARTED_AT, SERVICE_NUMBER) }
+        }
+        val viewModel = viewModel(fixture)
         runCurrent()
         assertEquals(SessionStatus.OPENING_UNCERTAIN, viewModel.state.value.session.status)
 
         viewModel.login(AGENT, PASSWORD)
         runCurrent()
 
-        assertEquals(SITE, fixture.api.loginRequests.single().pEmplazamientoPOS)
-        assertTrue(fixture.store.saved.all { it.siteCode == SITE })
+        assertEquals(SERIAL, fixture.api.loginRequests.single().pSerialCodePOS)
+        assertNull(fixture.api.loginRequests.single().pOpeningAttemptId)
+        assertEquals(listOf(pending.siteCode, assignedSite), fixture.store.saved.map { it.siteCode })
+        assertEquals(assignedSite, viewModel.state.value.session.service?.siteCode)
         assertEquals(SessionStatus.ACTIVE, viewModel.state.value.session.status)
         assertEquals(TOKEN, fixture.store.record?.token)
         assertNull(viewModel.state.value.error)
@@ -500,7 +533,6 @@ class SessionViewModelTest {
         assertEquals(AGENT.toInt(), fixture.api.loginRequests.single().pCodigoAgente)
         assertEquals(PASSWORD.toInt(), fixture.api.loginRequests.single().pClaveAgente)
         assertEquals(SERIAL, fixture.api.loginRequests.single().pSerialCodePOS)
-        assertEquals(SITE, fixture.api.loginRequests.single().pEmplazamientoPOS)
         assertTrue(viewModel.state.value.busy)
         assertEquals(SessionStatus.OPENING_UNCERTAIN, viewModel.state.value.session.status)
         assertEquals(SessionPhase.OPENING, fixture.store.record?.phase)
@@ -729,7 +761,7 @@ class SessionViewModelTest {
     @Test
     fun `missing configuration blocks startup without inspecting hardware`() = runTest(dispatcher) {
         val hardware = FakeTerminalHardware()
-        val viewModel = SessionViewModel(null, hardware, "", SITE, "Configura el servidor REST.")
+        val viewModel = SessionViewModel(null, hardware, "", "Configura el servidor REST.")
             .also { viewModelStore.put("session", it) }
         runCurrent()
 
@@ -1016,13 +1048,15 @@ class SessionViewModelTest {
         assertEquals(queries, fixture.api.ticketRequests.size)
     }
 
-    private fun viewModel(fixture: Fixture, configuredSite: Int = SITE, debugSerial: String = "", printer: ReceiptPrinter? = null,
-        invalidService: suspend (InvalidServiceReceipt) -> String? = { null }): SessionViewModel = SessionViewModel(
-        SessionRepository(fixture.api, fixture.device, fixture.store, SERVER_BINDING, credentialDispatcher = dispatcher,
-            onInvalidService = invalidService),
+    private fun createRepository(fixture: Fixture) = SessionRepository(
+        fixture.api, fixture.device, fixture.store, SERVER_BINDING, credentialDispatcher = dispatcher,
+    )
+
+    private fun viewModel(fixture: Fixture, debugSerial: String = "", printer: ReceiptPrinter? = null,
+        repository: SessionRepository = createRepository(fixture)): SessionViewModel = SessionViewModel(
+        repository,
         fixture.hardware,
         debugSerial = debugSerial,
-        configuredSite = configuredSite,
         configurationError = null,
         printer = printer,
     ).also { viewModelStore.put("session", it) }
@@ -1060,6 +1094,8 @@ class SessionViewModelTest {
     }
 
     private class FakeSessionApi : SessionApi {
+        override suspend fun resolvePendingOpening(request: com.novvan.pos.core.network.dto.ResolvePendingOpeningRequest) =
+            error("No opening verification expected")
         override suspend fun ticketFormat(request: com.novvan.pos.core.network.dto.TicketFormatRequest) =
             com.novvan.pos.core.network.dto.TicketFormatResponse(-999)
         val loginRequests = mutableListOf<LoginRequest>()

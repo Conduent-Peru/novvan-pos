@@ -33,6 +33,34 @@ class TicketPreviewLayoutTest {
 
     @After fun closePreview() = compose.closeTestActivity()
 
+    @Test fun cachedServiceReceiptUsesGroupedAmountsInThePaperLayout() {
+        val stored = """
+            REIMPRESION
+            RUC 20521834642
+            DECLARACIÓN DE SERVICIO
+            Punto de Venta: 1444
+            Cantidad  Producto  Monto
+            213  Recarga S/. 1499.20
+            12  Soporte S/. 54.00
+            Ingresos Total S/. 1553.20
+        """.trimIndent()
+        val rows = ReceiptRenderer.layout(stored, 18)
+        val grouped = stored.replace("1499.20", "1,499.20").replace("1553.20", "1,553.20")
+        assertEquals(ReceiptRenderer.layout(grouped, 18), rows)
+        assertTrue(rows.any { it.text == "RUC 20521834642" })
+        assertTrue(rows.any { it.text == "Punto de Venta: 1444" })
+        assertEquals(listOf("213", "Recarga", "S/. 1,499.20"),
+            rows.single { it.text.startsWith("213") }.spans.map { it.text })
+        assertEquals(listOf("Ingresos Total", "S/. 1,553.20"),
+            rows.single { it.text.startsWith("Ingresos Total") }.spans.map { it.text })
+        val printed = ReceiptRenderer.render(stored, 18)
+        val expected = ReceiptRenderer.render(grouped, 18)
+        try {
+            assertEquals(expected.size, printed.size)
+            assertTrue(printed.zip(expected).all { (actual, target) -> actual.sameAs(target) })
+        } finally { (printed + expected).forEach { it.recycle() } }
+    }
+
     @Test fun maintenancePreviewWrapsItsPaperInsteadOfReservingBlankSpace() {
         val formatter = TicketFormatter("synthetic")
         val service = ServiceTicket(123, 8000, 500, "20261113080000", "20261113083000", BigDecimal.ZERO, emptyList())

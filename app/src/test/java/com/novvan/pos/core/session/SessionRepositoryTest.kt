@@ -3,6 +3,7 @@ import com.novvan.pos.core.network.dto.CardStatsRequest
 import com.novvan.pos.core.network.dto.CardStatsResponse
 
 import com.novvan.pos.core.network.DeviceApi
+import com.novvan.pos.core.network.ConnectionDiagnostics
 import com.novvan.pos.core.network.SessionApi
 import com.novvan.pos.core.network.dto.DeclarationEntry
 import com.novvan.pos.core.network.dto.DeviceStatusResponse
@@ -16,6 +17,8 @@ import com.novvan.pos.core.network.dto.LogoffResponse
 import com.novvan.pos.core.network.dto.PosParameter
 import com.novvan.pos.core.network.dto.RecoverTokenRequest
 import com.novvan.pos.core.network.dto.RecoverTokenResponse
+import com.novvan.pos.core.network.dto.ResolvePendingOpeningRequest
+import com.novvan.pos.core.network.dto.ResolvePendingOpeningResponse
 import com.novvan.pos.core.network.dto.ServiceEntry
 import com.novvan.pos.core.network.dto.TicketServiceRequest
 import com.novvan.pos.core.network.dto.TicketServiceResponse
@@ -29,10 +32,12 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -44,6 +49,33 @@ import retrofit2.Response
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SessionRepositoryTest {
+    @Test
+    fun `diagnostic records only confirmed service openings and closings`() = runTest {
+        val folder = org.junit.rules.TemporaryFolder()
+        folder.create()
+        try {
+            val diagnostic = ConnectionDiagnostics(backgroundScope, folder.root,
+                writerDispatcher = StandardTestDispatcher(testScheduler))
+            val fixture = fixture(connectionDiagnostics = diagnostic)
+            fixture.repository.restore(SERIAL)
+            fixture.api.onLogin = { LoginResponse(-701) }
+            expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD) }
+            runCurrent()
+            assertFalse(diagnostic.snapshot().contains("\tSERVICIO\t-\tABIERTO"))
+            fixture.api.onLogin = { successfulLogin() }
+            fixture.repository.login(SERIAL, AGENT, PASSWORD)
+            fixture.repository.closeService()
+            runCurrent()
+            val rows = diagnostic.snapshot()
+            assertTrue(rows.contains("\tSERVICIO\t-\tABIERTO"))
+            assertTrue(rows.contains("\tSERVICIO\t-\tCERRADO"))
+            assertTrue(rows.contains("\tWS_-701"))
+            assertFalse(rows.contains(TOKEN))
+        } finally {
+            folder.delete()
+        }
+    }
+
     @Test
     fun `saved session without token returns to login without any server call`() = runTest {
         val fixture = fixture(activeRecord().copy(token = null))
@@ -77,24 +109,13 @@ class SessionRepositoryTest {
     }
 
     @Test
-    fun `unrecoverable phase two statuses persist and print incident before returning to login`() = runTest {
+    fun `unrecoverable phase two statuses persist invalidation before returning to login`() = runTest {
         for (status in listOf(-704, -705, -710)) {
-            val printStarted = CompletableDeferred<Unit>()
-            val finishPrinting = CompletableDeferred<Unit>()
-            val fixture = fixture(activeRecord(), invalidService = {
-                printStarted.complete(Unit)
-                finishPrinting.await()
-                null
-            })
+            val fixture = fixture(activeRecord())
             fixture.api.onRecover = { RecoverTokenResponse(status, desc_estado = "private token detail") }
-            val restoring = async { fixture.repository.restore(SERIAL) }
-            printStarted.await()
-            assertEquals(SessionStatus.BLOCKED, fixture.repository.state.value.status)
-            assertEquals(0, fixture.store.clearCalls)
-            assertEquals(status, fixture.store.stored!!.invalidServiceReceipt!!.statusCode)
-            assertFalse(fixture.store.stored!!.invalidServiceReceipt!!.reason.contains("private"))
-            finishPrinting.complete(Unit)
-            restoring.await()
+            fixture.repository.restore(SERIAL)
+            assertEquals(status, fixture.invalidReceipts.single().statusCode)
+            assertFalse(fixture.invalidReceipts.single().reason.contains("private"))
             assertEquals(SessionStatus.SIGNED_OUT, fixture.repository.state.value.status)
             assertNull(fixture.store.stored)
             assertTrue(fixture.device.reconnectRequests.isEmpty())
@@ -103,27 +124,51 @@ class SessionRepositoryTest {
     }
 
     @Test
-    fun `incident print failure returns to login with printer notice and does not repeat on restore`() = runTest {
-        val fixture = fixture(activeRecord(), invalidService = { throw IOException("private printer error") })
+    fun `invalidated service clears once and reports why it cannot be resumed`() = runTest {
+        val fixture = fixture(activeRecord())
         fixture.api.onRecover = { RecoverTokenResponse(-705) }
         fixture.repository.restore(SERIAL)
         assertEquals(SessionStatus.SIGNED_OUT, fixture.repository.state.value.status)
-        assertTrue(fixture.repository.state.value.notice!!.contains("impresión"))
-        assertFalse(fixture.repository.state.value.notice!!.contains("private"))
+        assertTrue(fixture.repository.state.value.notice!!.contains("Equipo bloqueado"))
         fixture.repository.restore(SERIAL)
         assertEquals(1, fixture.invalidReceipts.size)
+        assertEquals(1, fixture.store.clearCalls)
     }
 
     @Test
-    fun `login rejection includes printer failure warning and returns to login`() = runTest {
-        val fixture = fixture(invalidService = { "Revisa el papel y la impresora." })
+    fun `login rejection displays the device reason and returns to login`() = runTest {
+        val fixture = fixture()
         fixture.repository.restore(SERIAL)
         fixture.api.onLogin = { LoginResponse(-705) }
-        val error = expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD, SITE) }
+        val error = expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD) }
         assertTrue(error.message!!.contains("Equipo bloqueado"))
-        assertTrue(error.message!!.contains("impresora"))
         assertEquals(SessionStatus.SIGNED_OUT, fixture.repository.state.value.status)
         assertNull(fixture.store.stored)
+    }
+
+    @Test
+    fun `failed cleanup of an invalid opening blocks a new login until recovery succeeds`() = runTest {
+        val fixture = fixture()
+        fixture.repository.restore(SERIAL)
+        fixture.api.onLogin = { LoginResponse(-705) }
+        fixture.store.clearFailure = SessionStorageException()
+
+        expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD) }
+
+        assertEquals(SessionStatus.BLOCKED, fixture.repository.state.value.status)
+        val pendingInvalidation = fixture.store.stored
+        assertNotNull(pendingInvalidation?.invalidServiceReceipt)
+        expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD) }
+        assertSame(pendingInvalidation, fixture.store.stored)
+        assertEquals(1, fixture.api.loginRequests.size)
+
+        fixture.store.clearFailure = null
+        fixture.repository.restore(SERIAL)
+
+        assertEquals(SessionStatus.SIGNED_OUT, fixture.repository.state.value.status)
+        assertNull(fixture.store.stored)
+        assertTrue(fixture.api.recoveryRequests.isEmpty())
+        assertEquals(1, fixture.api.loginRequests.size)
     }
 
     @Test
@@ -132,14 +177,14 @@ class SessionRepositoryTest {
             STARTED_AT, STARTED_AT, "POSTokenRecovery", "Token no válido.", -710)
         val fixture = fixture(activeRecord().copy(invalidServiceReceipt = receipt))
         fixture.repository.restore(SERIAL)
-        assertEquals(listOf(receipt), fixture.invalidReceipts)
+        assertTrue(fixture.invalidReceipts.isEmpty())
         assertTrue(fixture.events.isEmpty())
         assertNull(fixture.store.stored)
         assertEquals(SessionStatus.SIGNED_OUT, fixture.repository.state.value.status)
     }
 
     @Test
-    fun `failure saving incident preserves session and prevents printing`() = runTest {
+    fun `failure saving invalidation preserves the session`() = runTest {
         val fixture = fixture(activeRecord())
         fixture.api.onRecover = { RecoverTokenResponse(-704) }
         fixture.store.onSave = { throw SessionStorageException() }
@@ -181,6 +226,22 @@ class SessionRepositoryTest {
     }
 
     @Test
+    fun `permanent HTTP recovery errors keep the service and report server verification failure`() = runTest {
+        val stored = activeRecord()
+        val fixture = fixture(stored)
+        fixture.api.onRecover = { throw HttpException(Response.error<RecoverTokenResponse>(404, "private body".toResponseBody())) }
+
+        val error = expectSessionFailure { fixture.repository.restore(SERIAL) }
+
+        assertFalse(error.transientConnection)
+        assertTrue(fixture.repository.state.value.visibleNotice.orEmpty().startsWith("El servidor rechazó la verificación"))
+        assertEquals(SessionStatus.BLOCKED, fixture.repository.state.value.status)
+        assertSame(stored, fixture.store.stored)
+        assertTrue(fixture.device.reconnectRequests.isEmpty())
+        assertTrue(fixture.api.loginRequests.isEmpty())
+    }
+
+    @Test
     fun `login persists role timeout and profile maximum with a password verifier`() = runTest {
         val fixture = fixture(nowMillis = { 1_000_000 })
         fixture.repository.restore(SERIAL)
@@ -194,7 +255,7 @@ class SessionRepositoryTest {
                 ))
         }
 
-        fixture.repository.login(SERIAL, AGENT, PASSWORD, SITE)
+        fixture.repository.login(SERIAL, AGENT, PASSWORD)
 
         val stored = checkNotNull(fixture.store.stored)
         assertEquals(UserRole.MAINTENANCE, stored.userRole)
@@ -381,7 +442,7 @@ class SessionRepositoryTest {
             LoginResponse(0, TOKEN, SITE, STARTED_AT, SERVICE, POS_UserRole = 200,
                 POS_Params = listOf(PosParameter(100, "TIMEOUT_LOGIN", "5")))
         }
-        fixture.repository.login(SERIAL, AGENT, PASSWORD, SITE)
+        fixture.repository.login(SERIAL, AGENT, PASSWORD)
         now += 299_999
         fixture.repository.lockIfInactive()
         assertFalse(fixture.repository.state.value.isLocked)
@@ -395,11 +456,15 @@ class SessionRepositoryTest {
         assertTrue(fixture.store.stored!!.isLocked)
         expectSessionFailure { fixture.repository.withActiveTransactionContext { } }
         expectSessionFailure { fixture.repository.listServices() }
+        fixture.repository.suspendDevice()
+        fixture.repository.reconnectDevice()
+        assertEquals(SessionStatus.SUSPENDED, fixture.repository.state.value.status)
         var verified = 0
         expectSessionFailure { fixture.repository.unlock("0000") { verified++ } }
         assertEquals(0, verified)
         assertTrue(fixture.api.recoveryRequests.isEmpty())
         fixture.events.clear()
+        fixture.store.saved.clear()
 
         fixture.repository.unlock(PASSWORD) {
             verified++
@@ -412,6 +477,7 @@ class SessionRepositoryTest {
         assertFalse(fixture.store.stored!!.isLocked)
         assertEquals(SessionStatus.ACTIVE, fixture.repository.state.value.status)
         assertEquals(listOf("session.recover", "device.reconnect"), fixture.events)
+        assertEquals(listOf(fixture.store.stored), fixture.store.saved)
         assertEquals(1, fixture.api.loginRequests.size)
         assertEquals(TOKEN, fixture.store.stored!!.token)
     }
@@ -517,7 +583,7 @@ class SessionRepositoryTest {
         val login = fixture()
         login.repository.restore(SERIAL)
         login.api.onLogin = { LoginResponse(-701, desc_estado = "Credenciales rechazadas por servidor") }
-        assertEquals("Usuario o contraseña incorrectos.", expectSessionFailure { login.repository.login(SERIAL, AGENT, PASSWORD, SITE) }.message)
+        assertEquals("Usuario o contraseña incorrectos.", expectSessionFailure { login.repository.login(SERIAL, AGENT, PASSWORD) }.message)
 
         val active = fixture(activeRecord())
         active.repository.restore(SERIAL)
@@ -559,14 +625,17 @@ class SessionRepositoryTest {
             assertEquals(BASE_URL, fixture.store.stored!!.serverBaseUrl)
             assertNull(fixture.store.stored!!.token)
             assertEquals(SessionStatus.OPENING_UNCERTAIN, fixture.repository.state.value.status)
+            assertNull(fixture.repository.state.value.visibleNotice)
             assertEquals(SERIAL, request.pSerialCodePOS)
             assertEquals(AGENT.toInt(), request.pCodigoAgente)
             assertEquals(PASSWORD.toInt(), request.pClaveAgente)
-            assertEquals(SITE, request.pEmplazamientoPOS)
+            assertNotNull(request.pOpeningAttemptId)
+            assertEquals(fixture.store.stored!!.openingAttemptId, request.pOpeningAttemptId)
+            assertEquals(0, fixture.store.stored!!.siteCode)
             successfulLogin()
         }
 
-        fixture.repository.login(SERIAL, AGENT, PASSWORD, SITE)
+        fixture.repository.login(SERIAL, AGENT, PASSWORD)
 
         assertEquals(listOf(SessionPhase.OPENING, SessionPhase.ACTIVE), fixture.store.saved.map { it.phase })
         assertEquals(SessionStatus.ACTIVE, fixture.repository.state.value.status)
@@ -581,10 +650,10 @@ class SessionRepositoryTest {
         val response = CompletableDeferred<LoginResponse>()
         fixture.api.onLogin = { response.await() }
 
-        val first = async { fixture.repository.login(SERIAL, AGENT, PASSWORD, SITE) }
+        val first = async { fixture.repository.login(SERIAL, AGENT, PASSWORD) }
         runCurrent()
         val second = async {
-            expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD, SITE) }
+            expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD) }
         }
         runCurrent()
         assertEquals(1, fixture.api.loginRequests.size)
@@ -603,9 +672,10 @@ class SessionRepositoryTest {
             fixture.repository.restore(SERIAL)
             fixture.api.onLogin = { throw failure }
 
-            val error = expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD, SITE) }
+            val error = expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD) }
 
             assertEquals(SessionStatus.OPENING_UNCERTAIN, fixture.repository.state.value.status)
+            assertTrue(fixture.repository.state.value.visibleNotice.orEmpty().startsWith("No se confirmó la apertura."))
             assertEquals(SessionPhase.OPENING, fixture.store.stored!!.phase)
             assertEquals(1, fixture.api.loginRequests.size)
             assertFalse(error.toString().contains("synthetic connection lost"))
@@ -625,23 +695,162 @@ class SessionRepositoryTest {
 
         assertEquals(SessionStatus.OPENING_UNCERTAIN, fixture.repository.state.value.status)
         assertTrue(fixture.events.isEmpty())
-        fixture.repository.login(SERIAL, AGENT, PASSWORD, SITE)
+        fixture.repository.login(SERIAL, AGENT, PASSWORD)
         assertEquals(1, fixture.api.loginRequests.size)
         assertEquals(SessionStatus.ACTIVE, fixture.repository.state.value.status)
     }
 
     @Test
-    fun `pending opening rejects a different serial agent or site without contacting the server`() = runTest {
+    fun `legacy pending opening rejects a different serial or agent without contacting the server`() = runTest {
         val fixture = fixture(openingRecord())
         fixture.repository.restore(SERIAL)
 
-        expectSessionFailure { fixture.repository.login("OTHER-TEST-SERIAL", AGENT, PASSWORD, SITE) }
-        expectSessionFailure { fixture.repository.login(SERIAL, "5678", PASSWORD, SITE) }
-        expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD, 654) }
+        expectSessionFailure { fixture.repository.login("OTHER-TEST-SERIAL", AGENT, PASSWORD) }
+        expectSessionFailure { fixture.repository.login(SERIAL, "5678", PASSWORD) }
 
         assertTrue(fixture.events.isEmpty())
         assertTrue(fixture.store.saved.isEmpty())
         assertEquals(SessionPhase.OPENING, fixture.store.stored!!.phase)
+        assertEquals(SessionStatus.OPENING_UNCERTAIN, fixture.repository.state.value.status)
+    }
+
+    @Test
+    fun `login with another agent releases the original attempt and persists a new opening before contacting the server`() = runTest {
+        val opening = openingRecord().copy(openingAttemptId = OPENING_ID)
+        val fixture = fixture(opening)
+        fixture.repository.restore(SERIAL)
+        fixture.api.onResolveOpening = { request ->
+            assertSame(opening, fixture.store.stored)
+            assertEquals(5678, request.pCodigoAgente)
+            assertEquals(OPENING_ID, request.pOpeningAttemptId)
+            ResolvePendingOpeningResponse(0, SERIAL, OPENING_ID, true)
+        }
+
+        fixture.repository.login(SERIAL, "5678", PASSWORD)
+
+        assertEquals(listOf("session.resolveOpening", "session.login"), fixture.events)
+        assertEquals(1, fixture.store.clearCalls)
+        val replacement = fixture.api.loginRequests.single()
+        assertEquals(5678, replacement.pCodigoAgente)
+        assertNotNull(replacement.pOpeningAttemptId)
+        assertNotEquals(OPENING_ID, replacement.pOpeningAttemptId)
+        assertEquals(replacement.pOpeningAttemptId, fixture.store.saved.first().openingAttemptId)
+        assertEquals(SessionStatus.ACTIVE, fixture.repository.state.value.status)
+        assertEquals(5678, fixture.repository.state.value.service?.agentCode)
+    }
+
+    @Test
+    fun `confirmed release removes only the opening and allows the replacement agent to log in`() = runTest {
+        val opening = openingRecord().copy(openingAttemptId = OPENING_ID)
+        var archives = 0
+        val fixture = fixture(opening, archive = { archives++ })
+        fixture.repository.restore(SERIAL)
+        fixture.api.onResolveOpening = { request ->
+            assertSame(opening, fixture.store.stored)
+            assertEquals(SERIAL, request.pSerialCodePOS)
+            assertEquals(OPENING_ID, request.pOpeningAttemptId)
+            assertEquals(5678, request.pCodigoAgente)
+            assertEquals(PASSWORD.toInt(), request.pClaveAgente)
+            ResolvePendingOpeningResponse(0, SERIAL, OPENING_ID, true)
+        }
+
+        fixture.repository.resolvePendingOpening(SERIAL, "5678", PASSWORD)
+
+        assertEquals(listOf("session.resolveOpening"), fixture.events)
+        assertEquals(0, archives)
+        assertTrue(fixture.store.saved.isEmpty())
+        assertEquals(1, fixture.store.clearCalls)
+        assertNull(fixture.store.stored)
+        fixture.repository.restore(SERIAL)
+        assertEquals(SessionStatus.SIGNED_OUT, fixture.repository.state.value.status)
+        fixture.repository.login(SERIAL, "5678", PASSWORD)
+        assertEquals(5678, fixture.api.loginRequests.single().pCodigoAgente)
+        assertFalse(fixture.api.loginRequests.single().pOpeningAttemptId == OPENING_ID)
+        assertEquals(SessionStatus.ACTIVE, fixture.repository.state.value.status)
+    }
+
+    @Test
+    fun `incomplete or negative release responses preserve the pending opening`() = runTest {
+        val opening = openingRecord().copy(openingAttemptId = OPENING_ID)
+        val fixture = fixture(opening)
+        fixture.repository.restore(SERIAL)
+        val responses = listOf(
+            ResolvePendingOpeningResponse(-702, SERIAL, OPENING_ID, true),
+            ResolvePendingOpeningResponse(-701),
+            ResolvePendingOpeningResponse(0, SERIAL, OPENING_ID, false),
+            ResolvePendingOpeningResponse(0, SERIAL, OPENING_ID),
+            ResolvePendingOpeningResponse(0, "OTHER", OPENING_ID, true),
+            ResolvePendingOpeningResponse(0, SERIAL, "different-attempt", true),
+        )
+        for (response in responses) {
+            fixture.api.onResolveOpening = { response }
+            expectSessionFailure { fixture.repository.login(SERIAL, "5678", PASSWORD) }
+        }
+        fixture.api.onResolveOpening = { throw IOException("synthetic outage") }
+        val error = expectSessionFailure { fixture.repository.login(SERIAL, "5678", PASSWORD) }
+
+        assertTrue(error.transientConnection)
+        assertSame(opening, fixture.store.stored)
+        assertEquals(0, fixture.store.clearCalls)
+        assertEquals(SessionStatus.OPENING_UNCERTAIN, fixture.repository.state.value.status)
+        assertTrue(fixture.api.loginRequests.isEmpty())
+    }
+
+    @Test
+    fun `a failed durable release keeps the opening blocked and allows verification to be retried`() = runTest {
+        val opening = openingRecord().copy(openingAttemptId = OPENING_ID)
+        val fixture = fixture(opening)
+        fixture.repository.restore(SERIAL)
+        fixture.store.clearFailure = SessionStorageException()
+        fixture.api.onResolveOpening = { ResolvePendingOpeningResponse(0, SERIAL, OPENING_ID, true) }
+
+        expectSessionFailure { fixture.repository.resolvePendingOpening(SERIAL, "5678", PASSWORD) }
+
+        assertSame(opening, fixture.store.stored)
+        assertEquals(SessionStatus.OPENING_UNCERTAIN, fixture.repository.state.value.status)
+        expectSessionFailure { fixture.repository.login(SERIAL, "5678", PASSWORD) }
+        assertTrue(fixture.api.loginRequests.isEmpty())
+
+        fixture.store.clearFailure = null
+        fixture.repository.resolvePendingOpening(SERIAL, "5678", PASSWORD)
+        assertNull(fixture.store.stored)
+        assertEquals(SessionStatus.SIGNED_OUT, fixture.repository.state.value.status)
+    }
+
+    @Test
+    fun `legacy or unbound openings and pending card work cannot request release`() = runTest {
+        val legacy = openingRecord()
+        val legacyFixture = fixture(legacy)
+        legacyFixture.repository.restore(SERIAL)
+        expectSessionFailure { legacyFixture.repository.resolvePendingOpening(SERIAL, "5678", PASSWORD) }
+        assertTrue(legacyFixture.events.isEmpty())
+        assertSame(legacy, legacyFixture.store.stored)
+
+        val opening = legacy.copy(openingAttemptId = OPENING_ID)
+        var archives = 0
+        val fixture = fixture(opening, pending = { true }, archive = { archives++ })
+        fixture.repository.restore(SERIAL)
+        expectSessionFailure { fixture.repository.resolvePendingOpening("OTHER", "5678", PASSWORD) }
+        expectSessionFailure { fixture.repository.resolvePendingOpening(SERIAL, "5678", PASSWORD) }
+
+        assertTrue(fixture.events.isEmpty())
+        assertEquals(0, fixture.store.clearCalls)
+        assertEquals(0, archives)
+        assertSame(opening, fixture.store.stored)
+    }
+
+    @Test
+    fun `an uncertain retry preserves the attempt ID and refuses to clear on another login rejection`() = runTest {
+        val opening = openingRecord().copy(openingAttemptId = OPENING_ID)
+        val fixture = fixture(opening)
+        fixture.repository.restore(SERIAL)
+        fixture.api.onLogin = { LoginResponse(-702) }
+
+        expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD) }
+
+        assertEquals(OPENING_ID, fixture.api.loginRequests.single().pOpeningAttemptId)
+        assertSame(opening, fixture.store.stored)
+        assertEquals(0, fixture.store.clearCalls)
         assertEquals(SessionStatus.OPENING_UNCERTAIN, fixture.repository.state.value.status)
     }
 
@@ -652,7 +861,7 @@ class SessionRepositoryTest {
             fixture.repository.restore(SERIAL)
             fixture.api.onLogin = { LoginResponse(code) }
 
-            expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD, SITE) }
+            expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD) }
 
             assertEquals(1, fixture.api.loginRequests.size)
             assertEquals(1, fixture.store.clearCalls)
@@ -664,11 +873,11 @@ class SessionRepositoryTest {
     }
 
     @Test
-    fun `wrong credentials only return a generic error without invoking the printer`() = runTest {
-        val fixture = fixture(invalidService = { error("Credential rejection must never print") })
+    fun `wrong credentials only return a generic error without invalidating a service`() = runTest {
+        val fixture = fixture()
         fixture.repository.restore(SERIAL)
         fixture.api.onLogin = { LoginResponse(-701, desc_estado = "Backend credential details") }
-        val error = expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD, SITE) }
+        val error = expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD) }
         assertEquals("Usuario o contraseña incorrectos.", error.message)
         assertTrue(fixture.invalidReceipts.isEmpty())
         assertNull(fixture.store.stored)
@@ -676,17 +885,20 @@ class SessionRepositoryTest {
     }
 
     @Test
-    fun `service already in use without token prints invalid incident and returns to login`() = runTest {
-        for (status in listOf(-700, -702, -703, -704, -705, -710, -999, -12345)) {
-            val fixture = fixture(openingRecord())
+    fun `fresh install reports an existing service without attempting recovery with an empty token`() = runTest {
+        for (status in listOf(-702, -703)) {
+            val fixture = fixture()
             fixture.repository.restore(SERIAL)
-            fixture.api.onLogin = { LoginResponse(status) }
-            expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD, SITE) }
+            fixture.api.onLogin = { LoginResponse(status, desc_estado = "Emplazamiento ya en uso") }
+            val error = expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD) }
+            assertTrue(error.message.orEmpty().contains("Ya hay un servicio abierto"))
             assertEquals(status, fixture.invalidReceipts.single().statusCode)
             assertEquals("POSLogin", fixture.invalidReceipts.single().source)
             assertEquals(SessionStatus.SIGNED_OUT, fixture.repository.state.value.status)
             assertNull(fixture.store.stored)
             assertEquals(1, fixture.api.loginRequests.size)
+            assertTrue(fixture.api.recoveryRequests.isEmpty())
+            assertTrue(fixture.api.logoffRequests.isEmpty())
         }
     }
 
@@ -695,7 +907,7 @@ class SessionRepositoryTest {
         val fixture = fixture(openingRecord())
         fixture.repository.restore(SERIAL)
         fixture.api.onLogin = { LoginResponse(-701) }
-        val error = expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD, SITE) }
+        val error = expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD) }
         assertEquals("Usuario o contraseña incorrectos.", error.message)
         assertEquals(0, fixture.store.clearCalls)
         assertEquals(SessionPhase.OPENING, fixture.store.stored?.phase)
@@ -704,24 +916,26 @@ class SessionRepositoryTest {
     }
 
     @Test
-    fun `explicit internal login rejection without token prints incident and returns to login`() = runTest {
+    fun `internal login rejection without token preserves an uncertain opening`() = runTest {
         val fixture = fixture()
         fixture.repository.restore(SERIAL)
         fixture.api.onLogin = { LoginResponse(-999) }
 
-        expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD, SITE) }
+        expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD) }
 
-        assertEquals(1, fixture.store.clearCalls)
-        assertNull(fixture.store.stored)
-        assertEquals(-999, fixture.invalidReceipts.single().statusCode)
-        assertEquals(SessionStatus.SIGNED_OUT, fixture.repository.state.value.status)
+        assertEquals(0, fixture.store.clearCalls)
+        assertEquals(SessionPhase.OPENING, fixture.store.stored?.phase)
+        assertEquals(fixture.api.loginRequests.single().pOpeningAttemptId, fixture.store.stored?.openingAttemptId)
+        assertTrue(fixture.invalidReceipts.isEmpty())
+        assertEquals(SessionStatus.OPENING_UNCERTAIN, fixture.repository.state.value.status)
     }
 
     @Test
     fun `success with incomplete service metadata preserves its token and blocks operations`() = runTest {
         for (response in listOf(
             LoginResponse(0, TOKEN, SITE, STARTED_AT, null),
-            LoginResponse(0, TOKEN, 654, STARTED_AT, SERVICE),
+            LoginResponse(0, TOKEN, null, STARTED_AT, SERVICE),
+            LoginResponse(0, TOKEN, 0, STARTED_AT, SERVICE),
             LoginResponse(0, TOKEN, SITE, "invalid-date", SERVICE),
             LoginResponse(0, TOKEN, SITE, "20260230090000", SERVICE),
         )) {
@@ -729,7 +943,7 @@ class SessionRepositoryTest {
             fixture.repository.restore(SERIAL)
             fixture.api.onLogin = { response }
 
-            expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD, SITE) }
+            expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD) }
 
             assertEquals(TOKEN, fixture.store.stored!!.token)
             assertEquals(SessionPhase.ACTIVE, fixture.store.stored!!.phase)
@@ -741,18 +955,38 @@ class SessionRepositoryTest {
     }
 
     @Test
-    fun `success without a usable token cannot publish an active session`() = runTest {
+    fun `missing login site is recovered with the existing token and without another login`() = runTest {
+        val assignedSite = 654
+        val fixture = fixture()
+        fixture.repository.restore(SERIAL)
+        fixture.api.onLogin = { LoginResponse(0, TOKEN, null, STARTED_AT, SERVICE) }
+        expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD) }
+        assertEquals(0, fixture.store.stored!!.siteCode)
+        fixture.api.onRecover = { RecoverTokenResponse(0, STARTED_AT, assignedSite, AGENT.toInt(), SERVICE) }
+
+        fixture.repository.restore(SERIAL)
+
+        assertEquals(SessionStatus.ACTIVE, fixture.repository.state.value.status)
+        assertEquals(assignedSite, fixture.repository.state.value.service?.siteCode)
+        assertEquals(assignedSite, fixture.store.stored!!.siteCode)
+        assertEquals(1, fixture.api.loginRequests.size)
+        assertEquals(TOKEN, fixture.api.recoveryRequests.single().pTokenPOS)
+    }
+
+    @Test
+    fun `success without a usable token preserves the opening for verification`() = runTest {
         for (token in listOf(null, "", "  ")) {
             val fixture = fixture()
             fixture.repository.restore(SERIAL)
             fixture.api.onLogin = { LoginResponse(0, token, SITE, STARTED_AT, SERVICE) }
 
-            fixture.repository.login(SERIAL, AGENT, PASSWORD, SITE)
+            expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD) }
 
-            assertEquals(SessionStatus.SIGNED_OUT, fixture.repository.state.value.status)
-            assertNull(fixture.store.stored)
-            assertEquals("POSLogin", fixture.invalidReceipts.single().source)
-            assertEquals(SERVICE.toLong(), fixture.invalidReceipts.single().serviceNumber)
+            assertEquals(SessionStatus.OPENING_UNCERTAIN, fixture.repository.state.value.status)
+            assertEquals(SessionPhase.OPENING, fixture.store.stored?.phase)
+            assertNotNull(fixture.store.stored?.openingAttemptId)
+            assertEquals(0, fixture.store.clearCalls)
+            assertTrue(fixture.invalidReceipts.isEmpty())
         }
     }
 
@@ -762,7 +996,7 @@ class SessionRepositoryTest {
         fixture.repository.restore(SERIAL)
         fixture.store.onSave = { throw SessionStorageException() }
 
-        expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD, SITE) }
+        expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD) }
 
         assertEquals(SessionStatus.BLOCKED, fixture.repository.state.value.status)
         assertTrue(fixture.api.loginRequests.isEmpty())
@@ -782,7 +1016,7 @@ class SessionRepositoryTest {
             if (candidate.token != null) throw SessionStorageException()
         }
 
-        expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD, SITE) }
+        expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD) }
 
         assertEquals(SessionStatus.BLOCKED, fixture.repository.state.value.status)
         assertEquals(SessionPhase.OPENING, fixture.store.stored!!.phase)
@@ -839,7 +1073,7 @@ class SessionRepositoryTest {
             assertTrue(fixture.store.saved.isEmpty())
             assertSame(stored, fixture.store.stored)
             assertEquals(0, fixture.store.clearCalls)
-            expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD, SITE) }
+            expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD) }
             assertTrue(fixture.events.isEmpty())
         }
     }
@@ -974,12 +1208,12 @@ class SessionRepositoryTest {
     }
 
     @Test
-    fun `minus 303 login rejection without token prints incident and returns to login`() = runTest {
+    fun `minus 303 login rejection without token returns to login`() = runTest {
         val fixture = fixture()
         fixture.repository.restore(SERIAL)
         fixture.api.onLogin = { LoginResponse(-303) }
 
-        val error = expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD, SITE) }
+        val error = expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD) }
 
         assertEquals(
             "El servidor rechazó los parámetros de inicio de sesión.",
@@ -1051,7 +1285,7 @@ class SessionRepositoryTest {
 
             expectSessionFailure { fixture.repository.closeService() }
             expectSessionFailure { fixture.repository.prepareNewService() }
-            expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD, SITE) }
+            expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD) }
             expectSessionFailure { fixture.repository.closeService() }
 
             assertEquals(SessionStatus.CLOSING_UNCERTAIN, fixture.repository.state.value.status)
@@ -1225,7 +1459,7 @@ class SessionRepositoryTest {
 
             fixture.repository.restore(SERIAL)
             expectSessionFailure { fixture.repository.prepareNewService() }
-            expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD, SITE) }
+            expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD) }
             expectSessionFailure { fixture.repository.closeService() }
             fixture.repository.reconnectDevice()
             fixture.repository.restore(SERIAL)
@@ -1243,7 +1477,7 @@ class SessionRepositoryTest {
     }
 
     @Test
-    fun `revoked or missing closing token prints incident and returns to login without repeating logoff`() = runTest {
+    fun `revoked or missing closing token returns to login without repeating logoff`() = runTest {
         for (status in listOf(null, -704, -705, -710)) {
             val fixture = fixture(activeRecord().copy(phase = SessionPhase.CLOSING,
                 token = if (status == null) null else TOKEN))
@@ -1359,7 +1593,7 @@ class SessionRepositoryTest {
         fixture.store.loadFailure = SessionStorageException()
 
         expectSessionFailure { fixture.repository.restore(SERIAL) }
-        expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD, SITE) }
+        expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD) }
 
         assertEquals(SessionStatus.BLOCKED, fixture.repository.state.value.status)
         assertTrue(fixture.events.isEmpty())
@@ -1618,7 +1852,7 @@ class SessionRepositoryTest {
             successfulLogin()
         }
 
-        fixture.repository.login(SERIAL, AGENT, PASSWORD, SITE)
+        fixture.repository.login(SERIAL, AGENT, PASSWORD)
 
         assertEquals(1, archiveCalls)
         assertEquals(1, fixture.api.loginRequests.size)
@@ -1660,7 +1894,7 @@ class SessionRepositoryTest {
 
             try {
                 when (initial?.phase) {
-                    null -> fixture.repository.login(SERIAL, AGENT, PASSWORD, SITE)
+                    null -> fixture.repository.login(SERIAL, AGENT, PASSWORD)
                     SessionPhase.ACTIVE -> fixture.repository.closeService()
                     SessionPhase.CLOSED -> fixture.repository.prepareNewService()
                     else -> error("Unexpected fixture")
@@ -1686,14 +1920,14 @@ class SessionRepositoryTest {
         var archiveCalls = 0
         val signedOut = fixture(pending = { true }, archive = { archiveCalls++ })
         signedOut.repository.restore(SERIAL)
-        expectSessionFailure { signedOut.repository.login(SERIAL, AGENT, "bad-password", SITE) }
+        expectSessionFailure { signedOut.repository.login(SERIAL, AGENT, "bad-password") }
         expectSessionFailure { signedOut.repository.closeService() }
         expectSessionFailure { signedOut.repository.prepareNewService() }
 
         val active = fixture(activeRecord(), pending = { true }, archive = { archiveCalls++ })
         active.repository.restore(SERIAL)
         active.store.saved.clear()
-        expectSessionFailure { active.repository.login(SERIAL, AGENT, PASSWORD, SITE) }
+        expectSessionFailure { active.repository.login(SERIAL, AGENT, PASSWORD) }
 
         val closed = fixture(activeRecord().copy(phase = SessionPhase.CLOSED), pending = { true }, archive = { archiveCalls++ })
         closed.repository.restore(SERIAL)
@@ -1724,7 +1958,7 @@ class SessionRepositoryTest {
     fun `pending card operation blocks a new login and reopening a closed service`() = runTest {
         val signedOut = fixture(pending = { true })
         signedOut.repository.restore(SERIAL)
-        expectSessionFailure { signedOut.repository.login(SERIAL, AGENT, PASSWORD, SITE) }
+        expectSessionFailure { signedOut.repository.login(SERIAL, AGENT, PASSWORD) }
         assertTrue(signedOut.api.loginRequests.isEmpty())
         assertTrue(signedOut.store.saved.isEmpty())
 
@@ -1924,7 +2158,7 @@ class SessionRepositoryTest {
         var now = 1_000_000L
         val fixture = fixture(nowMillis = { now })
         fixture.repository.restore(SERIAL)
-        fixture.repository.login(SERIAL, AGENT, PASSWORD, SITE)
+        fixture.repository.login(SERIAL, AGENT, PASSWORD)
         now += 60_000
         fixture.repository.recordInteraction()
         fixture.repository.suspendDevice()
@@ -1948,7 +2182,7 @@ class SessionRepositoryTest {
             fixture.repository.restore(SERIAL)
             fixture.api.onLogin = { LoginResponse(code, desc_estado = "Comunicate con soporte del consorcio.") }
 
-            val error = expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD, SITE) }
+            val error = expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD) }
 
             assertTrue(error.message.orEmpty().contains(if (code == -704) "Equipo no autorizado" else "Equipo bloqueado"))
             assertTrue(error.message.orEmpty().contains("Comunicate con soporte del consorcio."))
@@ -1956,26 +2190,27 @@ class SessionRepositoryTest {
             assertNull(fixture.store.stored)
             expectSessionFailure { fixture.repository.withActiveTransactionContext { } }
             fixture.api.onLogin = { successfulLogin() }
-            fixture.repository.login(SERIAL, "5678", PASSWORD, SITE)
+            fixture.repository.login(SERIAL, "5678", PASSWORD)
             assertEquals(SessionStatus.ACTIVE, fixture.repository.state.value.status)
             assertEquals(2, fixture.api.loginRequests.size)
         }
     }
 
     @Test
-    fun `serial denial after a lost login response prints incident and returns to login`() = runTest {
+    fun `serial denial after a lost login response preserves the prior opening`() = runTest {
         for (code in listOf(-704, -705)) {
-            val fixture = fixture(openingRecord())
+            val opening = openingRecord().copy(openingAttemptId = OPENING_ID)
+            val fixture = fixture(opening)
             fixture.repository.restore(SERIAL)
             fixture.api.onLogin = { LoginResponse(code) }
 
-            val error = expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD, SITE) }
+            val error = expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD) }
 
             assertTrue(error.message.orEmpty().contains(SERIAL))
-            assertEquals(1, fixture.store.clearCalls)
-            assertNull(fixture.store.stored)
-            assertEquals(code, fixture.invalidReceipts.single().statusCode)
-            assertEquals(SessionStatus.SIGNED_OUT, fixture.repository.state.value.status)
+            assertEquals(0, fixture.store.clearCalls)
+            assertSame(opening, fixture.store.stored)
+            assertTrue(fixture.invalidReceipts.isEmpty())
+            assertEquals(SessionStatus.OPENING_UNCERTAIN, fixture.repository.state.value.status)
         }
     }
 
@@ -1987,7 +2222,7 @@ class SessionRepositoryTest {
         fixture.repository.prepareNewService()
         fixture.api.onLogin = { LoginResponse(-705, desc_estado = " ") }
 
-        val error = expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD, SITE) }
+        val error = expectSessionFailure { fixture.repository.login(SERIAL, AGENT, PASSWORD) }
 
         assertTrue(error.message.orEmpty().contains("Solicita revision en la oficina del consorcio."))
         assertTrue(error.message.orEmpty().contains("Equipo bloqueado"))
@@ -2030,9 +2265,14 @@ class SessionRepositoryTest {
     }
 
     @Test
-    fun `server assigned location and login parameters remain bound to the service after recovery`() = runTest {
-        val fixture = fixture()
+    fun `server assigned location and login parameters survive lock restart and unlock`() = runTest {
+        var now = 1_000_000L
+        val fixture = fixture(
+            activeRecord().copy(phase = SessionPhase.CLOSED, siteCode = SITE),
+            nowMillis = { now },
+        )
         fixture.repository.restore(SERIAL)
+        fixture.repository.prepareNewService()
         val assignedSite = 400
         val location = ServiceLocation(40, "CPAB - San Juan de Lurigancho", "Santa Catalina", "TXP - 400")
         fixture.api.onLogin = {
@@ -2048,21 +2288,41 @@ class SessionRepositoryTest {
                     PosParameter(6, "USER_CONSULTA", "1"),
                 ))
         }
-        fixture.repository.login(SERIAL, AGENT, PASSWORD, SITE) { preview ->
+        fixture.repository.login(SERIAL, AGENT, PASSWORD) { preview ->
             assertEquals(assignedSite, preview.service?.siteCode)
             assertEquals(location, preview.service?.location)
         }
         assertEquals(SessionStatus.ACTIVE, fixture.repository.state.value.status)
+        now += 50 * 60_000L
+        fixture.repository.lockIfInactive()
+        assertTrue(fixture.repository.state.value.isLocked)
+        assertEquals(assignedSite, fixture.repository.state.value.service?.siteCode)
         val stored = checkNotNull(fixture.store.stored)
+        assertTrue(stored.isLocked)
         assertEquals(assignedSite, stored.siteCode)
-        val recovered = fixture(stored)
+        val recovered = fixture(stored, nowMillis = { now })
         recovered.api.onRecover = {
             RecoverTokenResponse(0, STARTED_AT, assignedSite, AGENT.toInt(), SERVICE)
         }
         recovered.repository.restore(SERIAL)
+        assertTrue(recovered.repository.state.value.isLocked)
+        assertEquals(assignedSite, recovered.repository.state.value.service?.siteCode)
+
+        recovered.api.onRecover = {
+            RecoverTokenResponse(0, STARTED_AT, SITE, AGENT.toInt(), SERVICE)
+        }
+        expectSessionFailure { recovered.repository.unlock(PASSWORD) }
+        assertTrue(recovered.repository.state.value.isLocked)
+        assertEquals(assignedSite, recovered.store.stored?.siteCode)
+
+        recovered.api.onRecover = {
+            RecoverTokenResponse(0, STARTED_AT, assignedSite, AGENT.toInt(), SERVICE)
+        }
+        recovered.repository.unlock(PASSWORD)
 
         val snapshot = recovered.repository.state.value
         assertEquals(SessionStatus.ACTIVE, snapshot.status)
+        assertFalse(snapshot.isLocked)
         assertEquals(assignedSite, snapshot.service?.siteCode)
         assertEquals(location, snapshot.service?.location)
         assertEquals(50, snapshot.parameters.inactivityMinutes)
@@ -2072,6 +2332,7 @@ class SessionRepositoryTest {
         assertTrue(snapshot.canSellCards)
         assertTrue(snapshot.canConsultCards)
         assertTrue(recovered.api.loginRequests.isEmpty())
+        assertEquals(listOf(TOKEN, TOKEN, TOKEN), recovered.api.recoveryRequests.map { it.pTokenPOS })
     }
 
     @Test
@@ -2092,7 +2353,7 @@ class SessionRepositoryTest {
                             PosParameter(6, "BATTERY_ALARM", "30")))
                 }
                 var preview: SessionSnapshot? = null
-                original.repository.login(SERIAL, AGENT, PASSWORD, SITE) {
+                original.repository.login(SERIAL, AGENT, PASSWORD) {
                     preview = it
                     assertEquals(SessionStatus.OPENING_UNCERTAIN, original.repository.state.value.status)
                     assertEquals(SessionPhase.OPENING, original.store.stored?.phase)
@@ -2141,7 +2402,7 @@ class SessionRepositoryTest {
                 LoginResponse(0, TOKEN, SITE, STARTED_AT, SERVICE, POS_UserRole = role.code,
                     POS_Params = listOf(PosParameter(7, "TIMEOUT_LOGIN", "15"), PosParameter(2, "USER_CONSULTA", "1")))
             }
-            fixture.repository.login(SERIAL, AGENT, PASSWORD, SITE)
+            fixture.repository.login(SERIAL, AGENT, PASSWORD)
             now += 15 * 60_000L - 1
             fixture.repository.lockIfInactive()
             assertFalse(fixture.repository.state.value.isLocked)
@@ -2276,19 +2537,15 @@ class SessionRepositoryTest {
         archive: suspend () -> Unit = {},
         nowMillis: () -> Long = System::currentTimeMillis,
         cardOperationGuard: (UserRole) -> Unit = {},
-        invalidService: suspend (InvalidServiceReceipt) -> String? = { null },
+        connectionDiagnostics: ConnectionDiagnostics? = null,
     ): Fixture {
         val events = mutableListOf<String>()
         val api = FakeSessionApi(events)
         val device = FakeDeviceApi(events)
         val store = FakeSessionStore(initial)
-        val invalidReceipts = mutableListOf<InvalidServiceReceipt>()
         return Fixture(api, device, store, SessionRepository(api, device, store, BASE_URL, pending,
             archivePendingCardTransaction = archive, nowMillis = nowMillis,
-            cardOperationGuard = cardOperationGuard, onInvalidService = {
-                invalidReceipts += it
-                invalidService(it)
-            }), events, invalidReceipts)
+            cardOperationGuard = cardOperationGuard, connectionDiagnostics = connectionDiagnostics), events)
     }
 
     private class Fixture(
@@ -2297,13 +2554,15 @@ class SessionRepositoryTest {
         val store: FakeSessionStore,
         val repository: SessionRepository,
         val events: MutableList<String>,
-        val invalidReceipts: MutableList<InvalidServiceReceipt>,
-    )
+    ) {
+        val invalidReceipts: List<InvalidServiceReceipt> get() = store.saved.mapNotNull { it.invalidServiceReceipt }
+    }
 
     private class FakeSessionStore(var stored: SessionRecord?) : SessionStore {
         val saved = mutableListOf<SessionRecord>()
         var clearCalls = 0
         var loadFailure: Exception? = null
+        var clearFailure: SessionStorageException? = null
         var onSave: suspend (SessionRecord) -> Unit = {}
 
         override suspend fun load(): SessionRecord? {
@@ -2319,6 +2578,7 @@ class SessionRepositoryTest {
 
         override suspend fun clear() {
             clearCalls++
+            clearFailure?.let { throw it }
             stored = null
         }
     }
@@ -2332,6 +2592,9 @@ class SessionRepositoryTest {
         val listRequests = mutableListOf<ListServicesRequest>()
         val ticketRequests = mutableListOf<TicketServiceRequest>()
         var onLogin: suspend (LoginRequest) -> LoginResponse = { successfulLogin() }
+        var onResolveOpening: suspend (ResolvePendingOpeningRequest) -> ResolvePendingOpeningResponse = {
+            ResolvePendingOpeningResponse(-999)
+        }
         var onLogoff: suspend (LogoffRequest) -> LogoffResponse = { LogoffResponse(0) }
         var onRecover: suspend (RecoverTokenRequest) -> RecoverTokenResponse = {
             RecoverTokenResponse(0, STARTED_AT, SITE, AGENT.toInt(), SERVICE)
@@ -2343,6 +2606,11 @@ class SessionRepositoryTest {
             events += "session.login"
             loginRequests += request
             return onLogin(request)
+        }
+
+        override suspend fun resolvePendingOpening(request: ResolvePendingOpeningRequest): ResolvePendingOpeningResponse {
+            events += "session.resolveOpening"
+            return onResolveOpening(request)
         }
 
         override suspend fun logoff(request: LogoffRequest): LogoffResponse {
@@ -2422,6 +2690,7 @@ class SessionRepositoryTest {
         const val SITE = 321
         const val SERVICE = 77
         const val TOKEN = "synthetic-current-session-token"
+        const val OPENING_ID = "198acdea-0a63-4e89-8a47-973f619af258"
         const val STARTED_AT = "20261023090000"
         const val ENDED_AT = "20261023100000"
 

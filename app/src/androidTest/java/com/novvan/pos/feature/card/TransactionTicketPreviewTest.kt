@@ -46,7 +46,7 @@ class TransactionTicketPreviewTest {
         for (showAmount in listOf(true, false)) for (sale in listOf(false, true)) {
             compose.runOnIdle { amountScreen.value = showAmount; state.value = result(sale) }
             val title = if (sale) "Ticket de venta" else "Ticket de recarga"
-            compose.onNodeWithText(if (sale) "Total S/ 5,50" else "Total S/ 1,00").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText(if (sale) "Total S/ 5.50" else "Total S/ 1.00").performScrollTo().assertIsDisplayed()
             compose.onNodeWithText("Volver al menú principal").performScrollTo()
             val ticket = compose.onNodeWithText(title).fetchSemanticsNode()
             compose.onNodeWithText("Reimprimir").assertDoesNotExist()

@@ -41,12 +41,12 @@ class CardAmountProcessingSkeletonTest {
             compose.runOnIdle { state.value = detected(sale) }
             val title = if (sale) "Confirmar venta" else "Confirmar recarga"
             val successTitle = if (sale) "Venta exitosa" else "Recarga exitosa"
-            val amount = if (sale) "S/ 5,50" else "S/ 1,00"
+            val amount = if (sale) "S/ 5.50" else "S/ 1.00"
             compose.onNodeWithText("S/ 1").performScrollTo().performClick()
             compose.onNodeWithText(title).performScrollTo().performClick()
             compose.onNodeWithContentDescription("Cargando información").assertDoesNotExist()
             compose.onNodeWithContentDescription(if (sale) "Primera recarga en soles" else "Importe en soles")
-                .assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("1,00")))
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("1.00")))
             compose.onNodeWithText(title).assertIsNotEnabled()
             compose.onNodeWithContentDescription("Novvan").assertDoesNotExist()
             compose.runOnIdle { assertEquals(if (sale) 1 else 0, confirmations) }

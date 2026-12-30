@@ -5,6 +5,7 @@ import java.net.URISyntaxException
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
@@ -18,7 +19,7 @@ import okhttp3.Response
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 
-class PosRestClient(baseUrl: String) {
+class PosRestClient(baseUrl: String, private val connectionDiagnostics: ConnectionDiagnostics? = null) {
     val baseUrl: String = normalizePosBaseUrl(baseUrl).toString()
     private val transportFailure = MutableStateFlow(false)
     internal val connectionFailed = transportFailure.asStateFlow()
@@ -57,6 +58,28 @@ class PosRestClient(baseUrl: String) {
     val sessionApi: SessionApi = retrofit.create(SessionApi::class.java)
     val deviceApi: DeviceApi = retrofit.create(DeviceApi::class.java)
     val cardApi: CardApi = retrofit.create(CardApi::class.java)
+
+    // An HTTP 200 with a captive portal page is not a successful POS response.
+    // Keep probe events separate so a failed/cancelled GET cannot restart its own retry loop.
+    private val probeApi by lazy {
+        val client = httpClient.newBuilder().eventListener(EventListener.NONE)
+            .callTimeout(5, TimeUnit.SECONDS).build()
+        retrofit.newBuilder().client(client).build().create(CardApi::class.java)
+    }
+
+    internal val connectionMonitor = ConnectionMonitor(transportFailure, connectionDiagnostics, ::probeService)
+
+    internal suspend fun probeService(): Boolean = try {
+        if (connectionDiagnostics == null) readServiceVersion() else {
+            connectionDiagnostics.attempt("SONDEO_WS", { if (it) "OK" else "RESPUESTA_INVALIDA" }, ::readServiceVersion)
+        }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        false
+    }
+
+    private suspend fun readServiceVersion(): Boolean = probeApi.getVersion().any { it.isNotBlank() }
 
     internal companion object {
         val wireJson = Json { ignoreUnknownKeys = true }

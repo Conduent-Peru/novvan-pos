@@ -33,12 +33,34 @@ class CardConsultationScreenTest {
         } }
         for (flow in listOf(CardFlowOperation.RECHARGE, CardFlowOperation.SALE)) {
             compose.runOnIdle { operation.value = flow }
-            compose.onNodeWithText(if (flow == CardFlowOperation.SALE) "Saldo inicial S/ 114,50" else "Saldo S/ 114,50")
+            compose.onNodeWithText(if (flow == CardFlowOperation.SALE) "Saldo inicial S/ 114.50" else "Saldo S/ 114.50")
                 .performScrollTo().assertIsDisplayed()
             compose.onNodeWithText("Recarga no disponible").performScrollTo().assertIsDisplayed()
             compose.onNodeWithText("Ingresar monto").performScrollTo().assertIsNotEnabled()
             compose.onNodeWithText("No se pudo consultar la tarjeta").assertDoesNotExist()
         }
+    }
+
+    @Test
+    fun saleWithBlockedBalanceShowsNoticeAndHidesAmountEntry() {
+        val snapshot = mutableStateOf(CardSnapshot(
+            "with-balance", "123456", "••••3456", "General", 1, 50, 10000, 450,
+            saleBlockedByBalance = true,
+        ))
+        compose.setContent { NovvanPOSTheme {
+            CardFlowScreen(CardFlowUiState(operation = CardFlowOperation.SALE, phase = CardFlowPhase.DETECTED,
+                snapshot = snapshot.value),
+                CardFlowOperation.SALE, onBack = {}, onAmount = {})
+        } }
+        compose.onNodeWithText("Producto no vendible").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Ingresar monto").assertDoesNotExist()
+
+        compose.runOnIdle {
+            snapshot.value = snapshot.value.copy(snapshotId = "without-balance", balanceCent = 0,
+                saleBlockedByBalance = false)
+        }
+        compose.onNodeWithText("Producto no vendible").assertDoesNotExist()
+        compose.onNodeWithText("Ingresar monto").performScrollTo().assertIsEnabled()
     }
 
     @Test
@@ -69,7 +91,7 @@ class CardConsultationScreenTest {
             }
         }
         compose.onNodeWithText("Consulta de saldo").assertIsDisplayed()
-        compose.onNodeWithText("Saldo S/ 12,34").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Saldo S/ 12.34").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Ingresar monto").assertDoesNotExist()
         compose.onNodeWithText("Confirmar recarga").assertDoesNotExist()
         compose.onNodeWithText("Confirmar venta").assertDoesNotExist()

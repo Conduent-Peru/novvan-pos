@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.Typeface
+import com.novvan.pos.core.money.formatSolesValue
 
 /** Shared receipt geometry; thermal dots and screen text use separate drawing paths. */
 internal object ReceiptRenderer {
@@ -26,10 +27,14 @@ internal object ReceiptRenderer {
     private val emphasized = Typeface.create("sans-serif-condensed", Typeface.BOLD)
     private val ruc = Regex("\\bRUC\\s*:?\\s*\\d{11}\\b", RegexOption.IGNORE_CASE)
     private val date = Regex("^\\d{2}[-/]\\d{2}[-/]\\d{4}\\b.*")
-    private val money = Regex("^(.*?)(S/\\.?\\s*-?\\d+[.,]\\d+)\\s*$")
+    private const val CURRENCY_PREFIX = "S/\\.?\\s*"
+    private const val GROUPED_AMOUNT = "-?\\d{1,3}(?:,\\d{3})+\\.\\d+"
+    private const val DISPLAY_AMOUNT = "(?:$GROUPED_AMOUNT|-?\\d+\\.\\d+)"
+    private val storedAmount = Regex("($CURRENCY_PREFIX)($GROUPED_AMOUNT|-?\\d+[.,]\\d+)$")
+    private val money = Regex("^(.*?)($CURRENCY_PREFIX$DISPLAY_AMOUNT)\\s*$")
     private val repeatedColons = Regex(":(?:[ \\t]*:)+")
     private val tableHeading = Regex("^Cantidad\\s+Producto\\s+Monto$", RegexOption.IGNORE_CASE)
-    private val tableItem = Regex("^(\\d+)\\s+(.+?)\\s+(S/\\.?\\s*-?\\d+[.,]\\d+)$")
+    private val tableItem = Regex("^(\\d+)\\s+(.+?)\\s+($CURRENCY_PREFIX$DISPLAY_AMOUNT)$")
     private val keyValue = Regex("^(.+?:)\\s+(.+)$")
     private val authorityLocation = Regex("\\s+(?=PARA LIMA Y CALLAO\\b)", RegexOption.IGNORE_CASE)
     private val footerParagraph = Regex("^El (?:valor de la|presente ticket)\\b", RegexOption.IGNORE_CASE)
@@ -53,7 +58,14 @@ internal object ReceiptRenderer {
         val bounds = Rect()
         val source = TicketDateTimeFormat.normalizeLegacy(text)
             .replace("\r\n", "\n").replace('\r', '\n').removeSuffix("\n").split('\n')
-            .map { it.replace('\t', ' ').trimEnd() }
+            .map { line ->
+                // Reprints and previews may receive stored text from before amounts were grouped.
+                storedAmount.replace(line.replace('\t', ' ').trimEnd()) { match ->
+                    val (prefix, amount) = match.destructured
+                    val decimal = if ('.' in amount) amount.replace(",", "") else amount.replace(',', '.')
+                    prefix + formatSolesValue(decimal.toBigDecimal())
+                }
+            }
         require(source.any { it.isNotBlank() })
         detailRange?.let { require(it.lastLine < source.size) }
         // Legacy records may lack range metadata. Their saved text remains the

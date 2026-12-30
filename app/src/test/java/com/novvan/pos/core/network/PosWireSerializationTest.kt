@@ -194,7 +194,7 @@ class PosWireSerializationTest {
     @Test
     fun dtoToStringDoesNotRevealPasswordsTokensKeysOrCardDumps() {
         val sensitiveDtos = listOf(
-            LoginRequest("SYNTHETIC-SERIAL", 1234, 5678, 123),
+            LoginRequest("SYNTHETIC-SERIAL", 1234, 5678),
             LoginResponse(0, "SYNTHETIC-TOKEN"),
             CardKeysResponse(0, listOf("SYNTHETIC-KEY")),
             CardInfoRequest("123456789", "SYNTHETIC-DUMP", "SYNTHETIC-TOKEN"),

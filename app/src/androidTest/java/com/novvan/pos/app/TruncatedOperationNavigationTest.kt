@@ -97,7 +97,7 @@ class TruncatedOperationNavigationTest {
     private fun renderApp(): Fixture {
         val fixture = Fixture()
         compose.runOnUiThread {
-            fixture.session = SessionViewModel(fixture.sessions, fixture.hardware, "", SITE, null)
+            fixture.session = SessionViewModel(fixture.sessions, fixture.hardware, "", null)
                 .also { models.put("session", it) }
             fixture.cards = CardFlowViewModel(fixture.hardware, fixture.sessions, fixture.coordinator)
                 .also { models.put("cards", it) }
@@ -185,6 +185,8 @@ class TruncatedOperationNavigationTest {
     }
 
     private class SyntheticSessionApi(private val events: MutableList<String>, private val journal: MemoryJournal) : SessionApi {
+        override suspend fun resolvePendingOpening(request: com.novvan.pos.core.network.dto.ResolvePendingOpeningRequest) =
+            error("No opening verification expected")
         override suspend fun ticketFormat(request: com.novvan.pos.core.network.dto.TicketFormatRequest) =
             com.novvan.pos.core.network.dto.TicketFormatResponse(-999)
         var logoffCalls = 0

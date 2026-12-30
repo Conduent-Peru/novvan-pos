@@ -6,6 +6,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.text.input.KeyboardType
@@ -36,6 +37,7 @@ fun LockScreen(state: SessionUiState, onUnlock: (String) -> Unit) {
 fun LockScreen(state: SessionUiState, onUnlock: (String) -> Unit, startupProgress: () -> Float) {
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
+    var inputError by remember { mutableStateOf<String?>(null) }
     val dismissalFocus = remember { FocusRequester() }
     val closeKeyboard = rememberKeyboardDismissal(dismissalFocus)
     val maintenance = LocalMaintenanceCredentials.current
@@ -45,14 +47,20 @@ fun LockScreen(state: SessionUiState, onUnlock: (String) -> Unit, startupProgres
         if (maintenance?.state?.granted == true) {
             password = ""
             passwordVisible = false
+            inputError = null
             closeKeyboard()
         }
     }
     fun submit() {
-        if (state.busy || password.length != 4) return
+        if (state.busy || password.isEmpty()) return
+        if (password.length != 4) {
+            inputError = "Ingresa los 4 dígitos de tu contraseña."
+            return
+        }
         val entered = password
         password = ""
         passwordVisible = false
+        inputError = null
         closeKeyboard()
         maintenance?.end?.invoke()
         onUnlock(entered)
@@ -67,7 +75,7 @@ fun LockScreen(state: SessionUiState, onUnlock: (String) -> Unit, startupProgres
     }
     BackHandler { }
     AccessScreenLayout(startupProgress, dismissalFocus = dismissalFocus,
-        errorMessage = state.accessError.takeUnless { maintenance?.state?.granted == true }) {
+        errorMessage = (inputError ?: state.accessError).takeUnless { maintenance?.state?.granted == true }) {
         Spacer(Modifier.height(36.dp))
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text(if (maintenance?.state?.granted == true) "Acceso de mantenimiento" else "Pantalla bloqueada",
@@ -77,7 +85,10 @@ fun LockScreen(state: SessionUiState, onUnlock: (String) -> Unit, startupProgres
                 value = password,
                 onValueChange = { text ->
                     val limit = if (maintenance != null) MAX_MAINTENANCE_INPUT_DIGITS else 4
-                    if (text.length <= limit && text.all { it in '0'..'9' }) password = text
+                    if (text.length <= limit && text.all { it in '0'..'9' }) {
+                        password = text
+                        inputError = null
+                    }
                 },
                 label = { Text("Contraseña") },
                 modifier = Modifier.fillMaxWidth().onPreviewKeyEvent { event ->
@@ -99,11 +110,23 @@ fun LockScreen(state: SessionUiState, onUnlock: (String) -> Unit, startupProgres
             )
             MaintenanceCredentialNotice()
             Button(onClick = ::submit,
-                enabled = !state.busy && password.length == 4, modifier = Modifier.fillMaxWidth()) {
-                Text(if (state.busy) "Verificando…" else "Desbloquear")
+                enabled = !state.busy && password.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (state.busy) {
+                        CircularProgressIndicator(Modifier.size(16.dp),
+                            color = MaterialTheme.colorScheme.primary, strokeWidth = 2.dp)
+                    }
+                    Text(if (state.busy) "Verificando contraseña…" else "Desbloquear")
+                }
             }
             state.session.visibleNotice?.takeUnless { it == state.accessError || maintenance?.state?.granted == true }?.let {
                 ContextNotice(it, title = "Estado del servicio")
+            }
+            if (maintenance?.state?.granted == true) {
+                maintenance.openSettings?.let { open ->
+                    TextButton(onClick = open, modifier = Modifier.fillMaxWidth()) { Text("Configuraciones del sistema") }
+                }
+                TextButton(onClick = maintenance.end, modifier = Modifier.fillMaxWidth()) { Text("Salir de super usuario") }
             }
         }
     }

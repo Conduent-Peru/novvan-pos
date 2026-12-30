@@ -28,6 +28,58 @@ import org.junit.Test
 
 class CardTransactionCoordinatorTest {
     @Test
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    fun `slow read notification cannot hold the card screen for the full network timeout`() = runTest {
+        val fixture = Fixture()
+        fixture.readNotificationDelayMs = 30_000
+
+        val snapshot = fixture.engine.inspectCard(context())
+
+        assertEquals(CARD_ID, snapshot.cardId)
+        assertEquals(2_000L, testScheduler.currentTime)
+        assertEquals(listOf(true), fixture.readOutcomes)
+        assertEquals(1, fixture.api.infoRequests.size)
+    }
+
+    @Test
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    fun `card info retries minus 999 with a new server sale id interval and no financial post`() = runTest {
+        val fixture = Fixture()
+        val requestTimes = mutableListOf<Long>()
+        var retryNotices = 0
+        fixture.api.onInfo = {
+            requestTimes += testScheduler.currentTime
+            if (requestTimes.size <= 2) CardInfoResponse(-999, desc_estado = "Unknown perfil") else validInfo()
+        }
+
+        val snapshot = fixture.engine.inspectCard(context(cardInfoRetryCount = 2), onCardInfoRetry = { retryNotices++ })
+
+        assertEquals(CARD_ID, snapshot.cardId)
+        assertEquals(listOf(0L, 1_200L, 2_400L), requestTimes)
+        assertEquals(3, fixture.api.infoRequests.size)
+        assertEquals(2, retryNotices)
+        assertTrue(fixture.api.infoRequests.all { it.pCardId == CARD_ID })
+        assertEquals(1, fixture.reader.sessions)
+        assertEquals(listOf(true), fixture.readOutcomes)
+        assertTrue(fixture.api.reloadRequests.isEmpty())
+        assertTrue(fixture.api.loadRequests.isEmpty())
+    }
+
+    @Test
+    fun `card info stops after configured minus 999 attempts and never retries another status`() = runTest {
+        for ((status, expectedRequests) in listOf(-999 to 2, -201 to 1)) {
+            val fixture = Fixture()
+            fixture.api.onInfo = { CardInfoResponse(status, desc_estado = "Test error") }
+
+            failure { fixture.engine.inspectCard(context(cardInfoRetryCount = 1)) }
+
+            assertEquals(expectedRequests, fixture.api.infoRequests.size)
+            assertTrue(fixture.api.reloadRequests.isEmpty())
+            assertTrue(fixture.api.loadRequests.isEmpty())
+        }
+    }
+
+    @Test
     fun `consulta disabled prevents reading without requesting card keys`() = runTest {
         val fixture = Fixture()
         val denied = context(permissionGuard = { operation ->
@@ -1577,12 +1629,14 @@ class CardTransactionCoordinatorTest {
     private class Fixture(supportPrice: Long? = null) {
         val readOutcomes = mutableListOf<Boolean>()
         var failStatsNotification = false
+        var readNotificationDelayMs = 0L
         val journal = FakeJournal()
         val card = FakeCard()
         val reader = FakeReader(card)
         val api = FakeApi()
         val engine = CardTransactionCoordinator(api, reader, journal, supportPrice, onCardRead = { _, ok ->
             readOutcomes += ok
+            if (readNotificationDelayMs > 0) kotlinx.coroutines.delay(readNotificationDelayMs)
             if (failStatsNotification) throw IOException("synthetic notification response lost")
         })
     }
@@ -1683,8 +1737,9 @@ class CardTransactionCoordinatorTest {
         const val TOKEN = "synthetic-transaction-session-token"
         const val KEY = "001122334455"
         fun context(token: String = TOKEN, maximumReloadAmountCent: Long? = null, operationGuard: () -> Unit = {},
-            permissionGuard: (TransactionOperation?) -> Unit = {}) =
-            TransactionContext("http://localhost:8921/", "TEST-SERIAL", 77, token, maximumReloadAmountCent, operationGuard, permissionGuard)
+            permissionGuard: (TransactionOperation?) -> Unit = {}, cardInfoRetryCount: Int = 0) =
+            TransactionContext("http://localhost:8921/", "TEST-SERIAL", 77, token, maximumReloadAmountCent, operationGuard,
+                permissionGuard, cardInfoRetryCount)
         fun validInfo(balance: Long = 1000) = CardInfoResponse(0, CARD_ID, balance, "General de prueba", SALE_ID, 10, 20000)
         fun writeAction() = CardAction("4", 8, "11".repeat(16), 0, 0)
         fun successActions(actions: List<CardAction> = listOf(writeAction())) = ReloadCardResponse(0, CARD_ID, 1100, "0", actions, "4242")

@@ -32,6 +32,55 @@ class LoginScreenInputTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     @After fun closeActivity() = compose.closeTestActivity()
 
+    @Test fun loginHidesThePreviousNoticeWhileValidatingAndKeepsPendingOpeningOutOfTheForm() {
+        val previousNotice = "Ya hay un servicio abierto."
+        val unconfirmedNotice = "No se confirmó la apertura."
+        val state = mutableStateOf(SessionUiState(session = SessionSnapshot(SessionStatus.SIGNED_OUT, notice = previousNotice)))
+        compose.setContent { NovvanPOSTheme { LoginScreen(state.value) { _, _ -> } } }
+
+        compose.onNodeWithText(previousNotice).performScrollTo().assertIsDisplayed()
+        compose.runOnIdle { state.value = state.value.copy(busy = true) }
+        compose.onNodeWithText(previousNotice).assertDoesNotExist()
+
+        compose.runOnIdle {
+            state.value = state.value.copy(busy = false,
+                session = SessionSnapshot(SessionStatus.OPENING_UNCERTAIN, notice = unconfirmedNotice))
+        }
+        compose.onNodeWithText(unconfirmedNotice).assertDoesNotExist()
+    }
+
+    @Test fun pendingOpeningAcceptsAnotherUserWithTheNormalLoginButton() {
+        val pending = SessionSnapshot(SessionStatus.OPENING_UNCERTAIN, ServiceSummary(5000, 0, null, null))
+        val state = mutableStateOf(SessionUiState(session = pending))
+        val logins = mutableListOf<Pair<String, String>>()
+        compose.setContent {
+            NovvanPOSTheme {
+                Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+                    LoginScreen(
+                        state.value,
+                        onLogin = { user, password ->
+                            logins += user to password
+                            state.value = state.value.copy(busy = true)
+                        },
+                        startupProgress = { 1f },
+                    )
+                }
+            }
+        }
+
+        val user = compose.onNodeWithContentDescription("Usuario")
+        user.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
+        user.performClick().performTextInput("6000")
+        compose.onNodeWithContentDescription("Contraseña").performScrollTo().performClick().performTextInput("4321")
+        val submit = compose.onNodeWithText("Apertura de servicio")
+        submit.performScrollTo().assertIsEnabled().performClick()
+        submit.assertIsNotEnabled()
+        compose.runOnIdle {
+            assertEquals(listOf("6000" to "4321"), logins)
+        }
+        compose.onNodeWithText("Verificar apertura").assertDoesNotExist()
+    }
+
     @Test fun failedLoginRetainsBothCredentialsAndRestoresTheWholeFormAfterTheKeyboardCloses() {
         val state = mutableStateOf(SessionUiState(session = SessionSnapshot(SessionStatus.SIGNED_OUT)))
         val requests = mutableListOf<Pair<String, String>>()

@@ -6,7 +6,6 @@ import com.novvan.pos.core.hardware.TerminalInfo
 import com.novvan.pos.core.session.DeclarationSummary
 import com.novvan.pos.core.session.ServiceSummary
 import com.novvan.pos.core.session.ServiceTicket
-import com.novvan.pos.core.session.InvalidServiceReceipt
 import com.novvan.pos.core.transaction.TransactionOperation
 import com.novvan.pos.core.transaction.TransactionReceipt
 import java.io.IOException
@@ -19,28 +18,6 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TicketPrintRepositoryTest {
-    @Test fun `invalid service prints local incident once across restart without fetching WS template`() = runTest {
-        val hardware = Printer()
-        val store = Store()
-        val receipt = InvalidServiceReceipt("incident-one", "TEST-POS", 5000, 400, 144,
-            "20261113090000", "20261113180000", "POSTokenRecovery", "Equipo bloqueado. Token no recuperable.", -705)
-        val templates = TicketTemplateProvider { error("An invalid service must print without network") }
-        val printer = TicketPrintRepository(hardware, store, formatter, templates)
-        assertTrue(printer.invalidService(receipt).printed)
-        assertTrue(TicketPrintRepository(hardware, store, formatter, templates).invalidService(receipt).printed)
-        val text = hardware.texts.single()
-        assertTrue(text.contains("SERVICIO INVÁLIDO"))
-        assertTrue(text.contains("Servicio: 144"))
-        assertFalse(text.contains("Origen:"))
-        assertFalse(text.contains("Código WS:"))
-        assertFalse(text.contains(receipt.reason))
-        assertFalse(text.contains("Inicie sesión nuevamente."))
-        assertFalse(text.contains("No acredita cierre de servicio."))
-        assertFalse(text.contains("S/"))
-        assertFalse(text.contains("REIMPRESION"))
-        assertEquals(TicketPrintState.PRINTED, store.records.single().state)
-    }
-
     @Test fun `automatic printing cannot repeat after success or process restart`() = runTest {
         val hardware = Printer()
         val store = Store()
@@ -93,14 +70,14 @@ class TicketPrintRepositoryTest {
     }
 
     @Test fun `reference transaction layout uses confirmed balances and configured legal content`() {
-        val receipt = TransactionReceipt(TransactionOperation.RELOAD, 100, 41250, 41350,
+        val receipt = TransactionReceipt(TransactionOperation.RELOAD, 100, 153650, 153750,
             "67305985", "26102612000067305985", "1365302")
         val ticket = formatter.transaction(receipt, service, "TEST-POS")
         assertTrue(ticket.text.contains("AUTORIDAD DE TRANSPORTE URBANO"))
         assertTrue(ticket.text.contains("RUC 20604932964"))
         assertTrue(ticket.text.contains("26/10/2026 12:00:00 p.m."))
-        assertTrue(ticket.text.contains("Saldo Inicial: S/ 412.50"))
-        assertTrue(ticket.text.contains("Saldo Final: S/ 413.50"))
+        assertTrue(ticket.text.contains("Saldo Inicial: S/ 1,536.50"))
+        assertTrue(ticket.text.contains("Saldo Final: S/ 1,537.50"))
         assertTrue(ticket.text.contains("Recarga: S/ 1.00"))
         assertTrue(ticket.text.contains("Scotiabank"))
         assertTrue(ticket.text.contains("NOVVAN PERU S.A. (RUC 20521834642)"))
@@ -179,7 +156,22 @@ class TicketPrintRepositoryTest {
         assertTrue(text.contains("Cierre: 26/10/2026 01:00:00 p.m."))
         assertTrue(text.contains("2  Recarga S/. 2.00"))
         assertTrue(text.contains("1  Soporte S/. 4.50"))
-        assertEquals("S/ 123456789,01", formatServiceMoney(BigDecimal("12345678901")))
+        assertEquals("S/ 123,456,789.01", formatServiceMoney(BigDecimal("12345678901")))
+    }
+
+    @Test fun `service receipt groups amounts and leaves counts and identifiers intact`() {
+        val ticket = serviceTicket().copy(siteCode = 1444, agentCode = 4000, rawIncome = BigDecimal("155320"),
+            declarations = listOf(
+                DeclarationSummary("General", 213, BigDecimal("149920"), 150),
+                DeclarationSummary("Soporte", 12, BigDecimal("5400"), 0),
+            ))
+        val text = formatter.service(ticket, "TEST-POS").text
+        assertTrue(text.contains("Punto de Venta: 1444"))
+        assertTrue(text.contains("Agente #: 4000"))
+        assertTrue(text.contains("213  Recarga S/. 1,499.20"))
+        assertTrue(text.contains("12  Soporte S/. 54.00"))
+        assertTrue(text.contains("Ingresos Total S/. 1,553.20"))
+        assertEquals("S/ 1,536.501", formatServiceMoney(BigDecimal("153650.1")))
     }
 
     @Test fun `service preview can never be printed as a closed service`() {

@@ -7,7 +7,7 @@ interface SessionStore {
     /** Completes only after the new record has been durably persisted. */
     suspend fun save(record: SessionRecord)
 
-    /** Call only after the server has confirmed that the service is closed. */
+    /** Clears a session after the repository has resolved its durable state. */
     suspend fun clear()
 }
 

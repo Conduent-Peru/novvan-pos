@@ -26,6 +26,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.novvan.pos.R
+import com.novvan.pos.BuildConfig
 import com.novvan.pos.core.device.EmergencyMaintenanceKey
 import com.novvan.pos.core.session.SessionStatus
 import com.novvan.pos.ui.components.ContextNotice
@@ -41,12 +42,17 @@ private const val SUPER_USER = "00"
 /** Access screen from Figma 19:138. */
 @Composable
 fun LoginScreen(state: SessionUiState, onLogin: (String, String) -> Unit) {
-    LoginScreenContent(state, onLogin, startupProgress = { 1f })
+    LoginScreen(state, onLogin, startupProgress = { 1f })
 }
 
 @Composable
-fun LoginScreen(state: SessionUiState, onLogin: (String, String) -> Unit, startupProgress: () -> Float) {
-    LoginScreenContent(state, onLogin, startupProgress = startupProgress)
+fun LoginScreen(
+    state: SessionUiState,
+    onLogin: (String, String) -> Unit,
+    startupProgress: () -> Float,
+    online: Boolean = true,
+) {
+    LoginScreenContent(state, onLogin, startupProgress, online)
 }
 
 /** One shared motion survives the switch from the startup logo to the ready login form. */
@@ -66,13 +72,9 @@ fun LoginStartupLogo(startupProgress: () -> Float) {
 
 @Composable
 private fun LoginScreenContent(state: SessionUiState, onLogin: (String, String) -> Unit,
-    startupProgress: () -> Float) {
+    startupProgress: () -> Float, online: Boolean) {
     val pending = state.session.status == SessionStatus.OPENING_UNCERTAIN
-    val pendingAgent = state.session.service?.agentCode.takeIf { pending }
-    var agent by remember { mutableStateOf(pendingAgent?.toString()?.padStart(4, '0').orEmpty()) }
-    LaunchedEffect(pendingAgent) {
-        if (agent.isEmpty() && pendingAgent != null) agent = pendingAgent.toString().padStart(4, '0')
-    }
+    var agent by remember { mutableStateOf("") }
     // Credentials deliberately do not use saved state.
     var password by remember { mutableStateOf("") }
     var inputError by remember { mutableStateOf<String?>(null) }
@@ -98,21 +100,20 @@ private fun LoginScreenContent(state: SessionUiState, onLogin: (String, String) 
     val superUserLogin = agent == SUPER_USER && maintenance != null
     val maintenanceAvailable = maintenance?.canEnter == true && !maintenance.state.verifying
     val localError = maintenance?.state?.error.takeIf { superUserLogin && checkingLocalKey }
-    val accessError = inputError ?: localError ?: state.accessError.takeUnless { state.busy || superUserLogin }
+    val accessError = inputError ?: localError ?: state.accessError.takeUnless { state.busy || superUserLogin || !online }
     LaunchedEffect(accessError) { if (accessError != null) closeKeyboard() }
     LaunchedEffect(maintenanceGranted) {
         if (maintenanceGranted) {
             password = ""
-            agent = pendingAgent?.toString()?.padStart(4, '0').orEmpty()
+            agent = ""
             inputError = null
             checkingLocalKey = false
             closeKeyboard()
         }
     }
-    val matchesPendingAgent = !pending || pendingAgent == null || agent.toIntOrNull() == pendingAgent
-    val canOpenService = state.endpointConfigured && openSettings == null && !state.busy && matchesPendingAgent &&
+    val canSubmitCredentials = online && state.endpointConfigured && openSettings == null && !state.busy &&
         agent.length == 4 && password.length == 4
-    val canConfirm = if (superUserLogin) maintenanceAvailable && password.isNotEmpty() else canOpenService
+    val canConfirm = if (superUserLogin) maintenanceAvailable && password.isNotEmpty() else canSubmitCredentials
     fun submit() {
         if (openSettings != null) return
         if (superUserLogin) {
@@ -128,22 +129,24 @@ private fun LoginScreenContent(state: SessionUiState, onLogin: (String, String) 
                 val entered = password
                 maintenance.authenticate(entered) { agent == SUPER_USER && password == entered }
             }
-        } else if (canOpenService) {
+        } else if (!online) {
             closeKeyboard()
+        } else if (canSubmitCredentials) {
+            closeKeyboard()
+            inputError = null
             maintenance?.end?.invoke()
             onLogin(agent, password)
         } else if (!state.busy && state.endpointConfigured && password.isNotEmpty()) {
             closeKeyboard()
             inputError = when {
                 agent.isEmpty() -> "Ingresa tu usuario."
-                !matchesPendingAgent -> "Usa el mismo usuario de la apertura pendiente."
                 else -> "Usuario o contraseña incorrectos."
             }
         }
     }
 
     AccessScreenLayout(startupProgress, resetScrollKey = maintenanceGranted, dismissalFocus = dismissalFocus,
-        errorMessage = accessError.takeIf { openSettings == null }) {
+        errorMessage = accessError.takeIf { openSettings == null }, footer = "Versión ${BuildConfig.VERSION_NAME}") {
         // Some PAX builds overlay the keypad without shrinking the window's reported viewport.
         Spacer(Modifier.height(if (editingCredentials) 14.dp else 36.dp))
         Text("Iniciar sesión", style = MaterialTheme.typography.headlineMedium)
@@ -151,7 +154,7 @@ private fun LoginScreenContent(state: SessionUiState, onLogin: (String, String) 
         LoginField(
             label = "Usuario", placeholder = "Escribe tu usuario", value = agent,
             onValueChange = { agent = it; inputError = null; checkingLocalKey = false },
-            enabled = openSettings == null && !state.busy && (!pending || maintenance != null),
+            enabled = openSettings == null && !state.busy,
             modifier = Modifier.onFocusChanged { userFocused = it.isFocused },
             onImeAction = {
                 passwordFocus.requestFocus()
@@ -178,7 +181,9 @@ private fun LoginScreenContent(state: SessionUiState, onLogin: (String, String) 
             },
             enabled = openSettings != null || canConfirm,
             modifier = Modifier.fillMaxWidth().height(56.dp).bringIntoViewRequester(buttonRequester).semantics {
-                if (state.busy && openSettings == null) contentDescription = "Validando acceso"
+                if (state.busy && openSettings == null) {
+                    contentDescription = "Validando acceso"
+                }
             },
             shape = RoundedCornerShape(12.dp),
             colors = ButtonDefaults.buttonColors(
@@ -204,10 +209,10 @@ private fun LoginScreenContent(state: SessionUiState, onLogin: (String, String) 
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             ) { Text("Salir de super usuario") }
         }
-        state.session.visibleNotice.takeUnless { accessError != null || superUserLogin || pending && state.busy }
+        state.session.visibleNotice.takeUnless { pending || !online || accessError != null || superUserLogin || state.busy }
             ?.takeIf { openSettings == null }?.let { message ->
             ContextNotice(message, Modifier.padding(top = 16.dp),
-                title = if (pending && !superUserLogin) "Verifica la apertura" else "Revisa el acceso")
+                title = "Revisa el acceso")
         }
     }
 }
